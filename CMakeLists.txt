@@ -265,6 +265,7 @@ set(PROJECT_SOURCES
     src/UI/Settings/SettingsWindow.cpp
     src/UI/Settings/GeneralPage.cpp
     src/UI/Settings/AppearancePage.cpp
+    src/UI/Settings/AboutPage.cpp
     src/UI/GuildSettings/AuditLogFormatter.cpp
     src/UI/GuildSettings/GuildAuditLogPage.cpp
     src/UI/GuildSettings/GuildBansPage.cpp
@@ -803,6 +804,25 @@ else()
     target_link_libraries(${PROJECT_NAME} PRIVATE QtZlibCompat)
 endif()
 target_precompile_headers(${PROJECT_NAME} PUBLIC src/pch.h)
+
+# what Settings > About shows: from GitHub Actions when built there, otherwise the local git checkout
+# (as of configure time)
+set(ACHERON_BUILD_COMMIT "$ENV{GITHUB_SHA}")
+if(NOT ACHERON_BUILD_COMMIT)
+    find_package(Git QUIET)
+    if(GIT_FOUND)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            OUTPUT_VARIABLE ACHERON_BUILD_COMMIT
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    endif()
+endif()
+string(TIMESTAMP ACHERON_BUILD_TIME "%Y-%m-%dT%H:%M:%SZ" UTC)
+set_source_files_properties(src/UI/Settings/AboutPage.cpp PROPERTIES
+    # its defines differ from the rest of the target, so it stays out of the shared PCH
+    SKIP_PRECOMPILE_HEADERS ON
+    COMPILE_DEFINITIONS "ACHERON_BUILD_COMMIT=\"${ACHERON_BUILD_COMMIT}\";ACHERON_BUILD_REPO=\"$ENV{GITHUB_REPOSITORY}\";ACHERON_BUILD_RUN_NUMBER=\"$ENV{GITHUB_RUN_NUMBER}\";ACHERON_BUILD_RUN_ID=\"$ENV{GITHUB_RUN_ID}\";ACHERON_BUILD_WORKFLOW=\"$ENV{GITHUB_WORKFLOW}\";ACHERON_BUILD_TIME=\"${ACHERON_BUILD_TIME}\";ACHERON_BUILD_CONFIG=\"$<CONFIG>\""
+)
 
 include(CheckCXXSymbolExists)
 get_target_property(_curl_incs CURL::libcurl INTERFACE_INCLUDE_DIRECTORIES)
