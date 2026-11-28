@@ -60,6 +60,8 @@ QString soundName(Sound sound)
         return QStringLiteral("user_leave");
     case Sound::Disconnect:
         return QStringLiteral("disconnect");
+    case Sound::Message:
+        return QStringLiteral("message1");
     }
     return {};
 }

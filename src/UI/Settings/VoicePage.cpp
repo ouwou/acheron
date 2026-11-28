@@ -92,6 +92,8 @@ QString soundTitle(Sound sound)
         return VoicePage::tr("User leave");
     case Sound::Disconnect:
         return VoicePage::tr("Disconnect");
+    case Sound::Message:
+        return VoicePage::tr("Direct message");
     }
     return {};
 }
@@ -197,10 +199,12 @@ VoicePage::VoicePage(QWidget *parent)
     auto *sounds = new QWidget(this);
     QFormLayout *soundsForm = newForm();
     sounds->setLayout(soundsForm);
-    for (Sound sound : Core::Audio::ALL_SOUNDS)
-        addSoundRow(soundsForm, sounds, sound);
+    for (Sound sound : Core::Audio::ALL_SOUNDS) {
+        if (sound != Sound::Message) // has its own setting, so it stays changeable with these off
+            addSoundRow(soundsForm, sounds, sound);
+    }
     auto *openSounds = new QPushButton(tr("Open sounds folder"), sounds);
-    openSounds->setToolTip(tr("A .wav, .mp3 or .flac named user_join, user_leave or disconnect here plays instead of the built-in one"));
+    openSounds->setToolTip(tr("A .wav, .mp3 or .flac named user_join, user_leave, disconnect or message1 here plays instead of the built-in one"));
     auto *openSoundsRow = new QHBoxLayout();
     openSoundsRow->addWidget(openSounds);
     openSoundsRow->addStretch(1);
@@ -217,6 +221,7 @@ VoicePage::VoicePage(QWidget *parent)
         sounds->setEnabled(enabled);
         settings.saveAndApply();
     });
+    addSoundRow(form, this, Sound::Message);
 
     auto *advanced = new QWidget(this);
     QFormLayout *advancedForm = newForm();
