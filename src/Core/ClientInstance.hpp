@@ -16,6 +16,7 @@ class QSqlDatabase;
 #include "Gifs/FavoriteGifs.hpp"
 #include "MessageManager.hpp"
 #include "MemberListManager.hpp"
+#include "Presence/OwnStatus.hpp"
 #include "Presence/PresenceManager.hpp"
 #include "RelationshipManager.hpp"
 #include "RoleHierarchy.hpp"
@@ -64,6 +65,7 @@ public:
     [[nodiscard]] MemberListManager *memberList() const;
     [[nodiscard]] RelationshipManager *relationships() const;
     [[nodiscard]] PresenceManager *presences() const;
+    [[nodiscard]] OwnStatus *ownStatus() const;
     [[nodiscard]] EmojiManager *emojis() const;
     [[nodiscard]] FavoriteGifs *favoriteGifs() const;
     [[nodiscard]] CallStore *calls() const;
@@ -195,6 +197,7 @@ private slots:
     bool isMessageMentioningMe(const Discord::Message &msg) const;
 
 private:
+    [[nodiscard]] std::optional<Discord::CustomStatusEmoji> customStatusEmoji(Snowflake emojiId) const;
     enum class SuppressSettings {
         Honour,
         Ignore,
@@ -226,6 +229,7 @@ private:
     RelationshipManager *relationshipManager;
     PresenceManager *presenceManager;
     EmojiManager *emojiManager;
+    OwnStatus *ownStatusManager;
     FavoriteGifs *favoriteGifManager;
     CallStore *callStore;
     StreamManager *streamManager;

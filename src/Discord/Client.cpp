@@ -35,9 +35,9 @@ Proto::GuildFolders guildFoldersFromLegacy(const QList<GuildFolderEntry> &entrie
     return result;
 }
 
-QString frecencySettingsEndpoint()
+QString settingsProtoEndpoint(UserSettingsProtoType type)
 {
-    return "/users/@me/settings-proto/" + QString::number(int(UserSettingsProtoType::FRECENCY));
+    return "/users/@me/settings-proto/" + QString::number(int(type));
 }
 
 std::optional<Proto::FrecencyUserSettings> decodeFrecencySettings(const QJsonObject &obj)
@@ -153,6 +153,7 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
             [this] { setState(Core::ConnectionState::Disconnected); });
 
     connect(gateway, &Gateway::gatewayReady, this, &Client::onGatewayReady);
+    connect(gateway, &Gateway::gatewayResumed, this, &Client::resumed);
     connect(gateway, &Gateway::gatewayReadySupplemental, this, &Client::onGatewayReadySupplemental);
     connect(gateway, &Gateway::gatewayMessageCreate, this, &Client::onGatewayMessageCreate);
     connect(gateway, &Gateway::gatewayMessageUpdate, this, &Client::onGatewayMessageUpdate);
@@ -701,21 +702,28 @@ void Client::onGatewayReadySupplemental(const ReadySupplemental &data)
 void Client::onGatewayUserSettingsProtoUpdate(const UserSettingsProtoUpdate &event)
 {
     if (event.type.get() == UserSettingsProtoType::PRELOADED) {
-        auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
+        const auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
 
         if (event.partial.hasValue() && event.partial.get()) {
             settings.mergeFrom(updated);
+            applyDiscordLocale();
+            emit settingsChanged();
         } else {
-            if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
-                updated.guildFolders = settings.guildFolders;
-            settings = updated;
+            replaceSettings(updated);
         }
-
-        applyDiscordLocale();
-        emit settingsChanged();
     }
 
     emit userSettingsProtoUpdated(event);
+}
+
+void Client::replaceSettings(Proto::PreloadedUserSettings updated)
+{
+    if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
+        updated.guildFolders = settings.guildFolders;
+    settings = updated;
+
+    applyDiscordLocale();
+    emit settingsChanged();
 }
 
 void Client::applyDiscordLocale()
@@ -1499,6 +1507,37 @@ void Client::sendVoiceStateUpdate(Snowflake guildId, Snowflake channelId, bool s
     gateway->sendVoiceStateUpdate(guildId, channelId, selfMute, selfDeaf, selfVideo);
 }
 
+void Client::sendPresenceUpdate(const UpdatePresence &presence)
+{
+    gateway->sendPresenceUpdate(presence);
+}
+
+void Client::patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback)
+{
+    QJsonObject payload;
+    payload["settings"] = QString::fromLatin1(partialProto.toBase64());
+
+    QPointer<Client> self(this);
+    httpClient->patch(settingsProtoEndpoint(UserSettingsProtoType::PRELOADED), payload, [self, callback](const HttpResponse &response) {
+        SettingsPatchResult result;
+        result.success = response.success;
+        result.rateLimited = response.rateLimited();
+        result.retryAfterMs = response.retryAfterMs;
+
+        if (!response.success) {
+            result.error = ApiError::fromResponse(response).message;
+            qCWarning(LogDiscord) << "Failed to patch settings:" << response.statusCode << result.error;
+        } else if (self) {
+            const QString saved = QJsonDocument::fromJson(response.body).object().value("settings").toString();
+            result.settingsReceived = !saved.isEmpty();
+            if (result.settingsReceived)
+                self->replaceSettings(Proto::PreloadedUserSettings::fromBase64(saved));
+        }
+
+        callback(result);
+    });
+}
+
 void Client::sendCallConnect(Snowflake channelId)
 {
     gateway->sendCallConnect(channelId);
@@ -1584,7 +1623,7 @@ bool Client::isPremium() const
 void Client::fetchFrecencySettings(FrecencyCallback callback)
 {
     QPointer<Client> self(this);
-    httpClient->get(frecencySettingsEndpoint(), {}, [self, callback](const HttpResponse &response) {
+    httpClient->get(settingsProtoEndpoint(UserSettingsProtoType::FRECENCY), {}, [self, callback](const HttpResponse &response) {
         if (!response.success) {
             QString err = QStringLiteral("status=%1 error=%2")
                                   .arg(response.statusCode)
@@ -1618,7 +1657,7 @@ void Client::patchFrecencySettings(const QByteArray &partialProto,
         payload["required_data_version"] = static_cast<qint64>(*requiredDataVersion);
 
     QPointer<Client> self(this);
-    httpClient->patch(frecencySettingsEndpoint(), payload,
+    httpClient->patch(settingsProtoEndpoint(UserSettingsProtoType::FRECENCY), payload,
                       [self, callback](const HttpResponse &response) {
                           FrecencyPatchResult result;
                           result.rateLimited = response.rateLimited();

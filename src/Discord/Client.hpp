@@ -24,6 +24,7 @@
 #include "GuildRequests.hpp"
 #include "HttpClient.hpp"
 #include "MessageQueue.hpp"
+#include "SettingsPatch.hpp"
 #include "ClientIdentity.hpp"
 
 using Acheron::Core::Snowflake;
@@ -230,6 +231,10 @@ public:
                                FrecencyPatchCallback callback);
 
     [[nodiscard]] const Proto::PreloadedUserSettings &getSettings() const;
+
+    // partialProto holds whole top-level fields, anything missing inside one is reset
+    void patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback);
+    void sendPresenceUpdate(const UpdatePresence &presence);
     [[nodiscard]] const User &getMe() const;
     [[nodiscard]] bool isPremium() const;
 
@@ -372,6 +377,7 @@ signals:
     void attachmentUploadProgress(const QString &nonce, int fileIndex, qint64 sent, qint64 total);
 
     void reconnecting(int attempt);
+    void resumed();
     void errorOccurred(const QString &errorStr);
     void authenticationFailed();
     void heartbeatSessionChanged(const HeartbeatSession &session);
@@ -406,6 +412,7 @@ private slots:
 private:
     void fetchMessages(Snowflake channelId, QUrlQuery query, int limit, MessagesCallback callback);
     void indexGuildMappings(const GatewayGuild &guild);
+    void replaceSettings(Proto::PreloadedUserSettings updated);
     void applyDiscordLocale();
     void updateActiveState();
     void syncHeartbeatSession();

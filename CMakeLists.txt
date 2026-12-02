@@ -224,6 +224,7 @@ set(PROJECT_SOURCES
     src/Core/MemberListManager.cpp
     src/Core/RelationshipManager.cpp
     src/Core/Presence/PresenceManager.cpp
+    src/Core/Presence/OwnStatus.cpp
     src/Core/Presence/ActivityFormat.cpp
     src/Core/MurmurHash3.cpp
     src/Core/EmojiSegmenter.cpp
@@ -320,6 +321,7 @@ set(PROJECT_SOURCES
     src/UI/Dialogs/BasePopup.cpp
     src/UI/Dialogs/ChannelTopicPopup.cpp
     src/UI/Dialogs/ConfirmPopup.cpp
+    src/UI/Dialogs/CustomStatusPopup.cpp
     src/UI/Dialogs/ReactionsPopup.cpp
     src/UI/Dialogs/UserProfilePopup.cpp
     src/UI/Dialogs/ActivityCard.cpp
@@ -582,6 +584,13 @@ if(BUILD_TESTS)
     target_link_libraries(TestProto PRIVATE Qt::Core Qt::Test)
     target_include_directories(TestProto PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME ProtoTests COMMAND TestProto)
+
+    qt_add_executable(TestOwnStatus tests/tst_OwnStatus.cpp src/Core/Presence/OwnStatus.cpp
+        src/Proto/ProtoReader.cpp src/Proto/ProtoWriter.cpp src/Proto/UserSettings.cpp
+        src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp)
+    target_link_libraries(TestOwnStatus PRIVATE Qt::Core Qt::Network Qt::Test)
+    target_include_directories(TestOwnStatus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME OwnStatusTests COMMAND TestOwnStatus)
 
     qt_add_executable(TestProxy tests/tst_Proxy.cpp src/Core/ProxyConfig.cpp
         src/Core/Logging.cpp src/Core/ImageManager.cpp src/Core/Snowflake.cpp
