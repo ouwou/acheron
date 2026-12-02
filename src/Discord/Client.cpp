@@ -1,6 +1,5 @@
 #include "Client.hpp"
 
-#include <QDateTime>
 #include <QDebug>
 #include <QGuiApplication>
 #include <QJsonObject>
@@ -11,7 +10,6 @@
 #include "Enums.hpp"
 #include "Core/Logging.hpp"
 #include "Proto/ProtoReader.hpp"
-#include "Proto/ProtoWriter.hpp"
 #include "Proto/UserSettings.hpp"
 
 namespace Acheron {
@@ -37,9 +35,9 @@ Proto::GuildFolders guildFoldersFromLegacy(const QList<GuildFolderEntry> &entrie
     return result;
 }
 
-QString frecencySettingsEndpoint()
+QString settingsProtoEndpoint(UserSettingsProtoType type)
 {
-    return "/users/@me/settings-proto/" + QString::number(int(UserSettingsProtoType::FRECENCY));
+    return "/users/@me/settings-proto/" + QString::number(int(type));
 }
 
 std::optional<Proto::FrecencyUserSettings> decodeFrecencySettings(const QJsonObject &obj)
@@ -155,6 +153,7 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
             [this] { setState(Core::ConnectionState::Disconnected); });
 
     connect(gateway, &Gateway::gatewayReady, this, &Client::onGatewayReady);
+    connect(gateway, &Gateway::gatewayResumed, this, &Client::resumed);
     connect(gateway, &Gateway::gatewayReadySupplemental, this, &Client::onGatewayReadySupplemental);
     connect(gateway, &Gateway::gatewayMessageCreate, this, &Client::onGatewayMessageCreate);
     connect(gateway, &Gateway::gatewayMessageUpdate, this, &Client::onGatewayMessageUpdate);
@@ -703,21 +702,28 @@ void Client::onGatewayReadySupplemental(const ReadySupplemental &data)
 void Client::onGatewayUserSettingsProtoUpdate(const UserSettingsProtoUpdate &event)
 {
     if (event.type.get() == UserSettingsProtoType::PRELOADED) {
-        auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
+        const auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
 
         if (event.partial.hasValue() && event.partial.get()) {
             settings.mergeFrom(updated);
+            applyDiscordLocale();
+            emit settingsChanged();
         } else {
-            if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
-                updated.guildFolders = settings.guildFolders;
-            settings = updated;
+            replaceSettings(updated);
         }
-
-        applyDiscordLocale();
-        emit settingsChanged();
     }
 
     emit userSettingsProtoUpdated(event);
+}
+
+void Client::replaceSettings(Proto::PreloadedUserSettings updated)
+{
+    if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
+        updated.guildFolders = settings.guildFolders;
+    settings = updated;
+
+    applyDiscordLocale();
+    emit settingsChanged();
 }
 
 void Client::applyDiscordLocale()
@@ -1501,105 +1507,35 @@ void Client::sendVoiceStateUpdate(Snowflake guildId, Snowflake channelId, bool s
     gateway->sendVoiceStateUpdate(guildId, channelId, selfMute, selfDeaf, selfVideo);
 }
 
-namespace {
-
-QString preloadedSettingsEndpoint()
+void Client::sendPresenceUpdate(const UpdatePresence &presence)
 {
-    return "/users/@me/settings-proto/" + QString::number(int(UserSettingsProtoType::PRELOADED));
+    gateway->sendPresenceUpdate(presence);
 }
 
-// PreloadedUserSettings { 11: StatusSettings { 1: StringValue status, 2: CustomStatus custom_status } }
-QByteArray statusSettingsPatch(const std::optional<QString> &status, const std::optional<Proto::CustomStatus> &custom)
+void Client::patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback)
 {
-    Proto::ProtoWriter statusSettings;
-    if (status) {
-        Proto::ProtoWriter value;
-        value.writeString(1, *status);
-        statusSettings.writeBytes(1, value.bytes());
-    }
-    if (custom) {
-        Proto::ProtoWriter customStatus;
-        if (!custom->text.isEmpty())
-            customStatus.writeString(1, custom->text);
-        if (custom->expiresAtMs)
-            customStatus.writeFixed64(4, custom->expiresAtMs);
-        customStatus.writeFixed64(5, custom->createdAtMs);
-        statusSettings.writeBytes(2, customStatus.bytes());
-    }
-    Proto::ProtoWriter settings;
-    settings.writeBytes(11, statusSettings.bytes());
-    return settings.bytes();
-}
-
-bool customStatusShown(const Proto::CustomStatus &custom)
-{
-    return !custom.text.isEmpty() &&
-           (custom.expiresAtMs == 0 || custom.expiresAtMs > static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch()));
-}
-
-} // namespace
-
-QString Client::currentStatus() const
-{
-    if (settings.status && settings.status->status && !settings.status->status->isEmpty())
-        return *settings.status->status;
-    return QStringLiteral("online");
-}
-
-QString Client::currentCustomStatus() const
-{
-    if (settings.status && settings.status->customStatus && customStatusShown(*settings.status->customStatus))
-        return settings.status->customStatus->text;
-    return {};
-}
-
-void Client::setStatus(const QString &status)
-{
-    if (!settings.status)
-        settings.status = Proto::StatusSettings{};
-    settings.status->status = status;
-    emit settingsChanged();
-
-    const QByteArray patch = statusSettingsPatch(status, std::nullopt);
     QJsonObject payload;
-    payload["settings"] = QString::fromLatin1(patch.toBase64());
-    httpClient->patch(preloadedSettingsEndpoint(), payload, [](const HttpResponse &response) {
-        if (!response.success)
-            qCWarning(LogDiscord) << "Failed to save status:" << response.statusCode << response.error;
+    payload["settings"] = QString::fromLatin1(partialProto.toBase64());
+
+    QPointer<Client> self(this);
+    httpClient->patch(settingsProtoEndpoint(UserSettingsProtoType::PRELOADED), payload, [self, callback](const HttpResponse &response) {
+        SettingsPatchResult result;
+        result.success = response.success;
+        result.rateLimited = response.rateLimited();
+        result.retryAfterMs = response.retryAfterMs;
+
+        if (!response.success) {
+            result.error = ApiError::fromResponse(response).message;
+            qCWarning(LogDiscord) << "Failed to patch settings:" << response.statusCode << result.error;
+        } else if (self) {
+            const QString saved = QJsonDocument::fromJson(response.body).object().value("settings").toString();
+            result.settingsReceived = !saved.isEmpty();
+            if (result.settingsReceived)
+                self->replaceSettings(Proto::PreloadedUserSettings::fromBase64(saved));
+        }
+
+        callback(result);
     });
-    gateway->sendPresenceUpdate(status, currentCustomStatus());
-}
-
-void Client::setCustomStatus(const QString &text)
-{
-    const uint64_t now = static_cast<uint64_t>(QDateTime::currentMSecsSinceEpoch());
-    const QString trimmed = text.trimmed();
-
-    Proto::CustomStatus custom;
-    custom.text = trimmed;
-    custom.createdAtMs = now;
-    if (trimmed.isEmpty()) {
-        // the server merges a partial update into what it has, so an empty one would change nothing: it expires now
-        custom.expiresAtMs = now;
-    } else if (settings.status && settings.status->customStatus && settings.status->customStatus->expiresAtMs) {
-        // likewise "never expires" (0) can't be sent over an old expiry, so it's put out of reach
-        static constexpr uint64_t FarFutureMs = 253402300799000; // 9999-12-31
-        custom.expiresAtMs = FarFutureMs;
-    }
-
-    if (!settings.status)
-        settings.status = Proto::StatusSettings{};
-    settings.status->customStatus = custom;
-    emit settingsChanged();
-
-    const QByteArray patch = statusSettingsPatch(std::nullopt, custom);
-    QJsonObject payload;
-    payload["settings"] = QString::fromLatin1(patch.toBase64());
-    httpClient->patch(preloadedSettingsEndpoint(), payload, [](const HttpResponse &response) {
-        if (!response.success)
-            qCWarning(LogDiscord) << "Failed to save custom status:" << response.statusCode << response.error;
-    });
-    gateway->sendPresenceUpdate(currentStatus(), trimmed);
 }
 
 void Client::sendCallConnect(Snowflake channelId)
@@ -1687,7 +1623,7 @@ bool Client::isPremium() const
 void Client::fetchFrecencySettings(FrecencyCallback callback)
 {
     QPointer<Client> self(this);
-    httpClient->get(frecencySettingsEndpoint(), {}, [self, callback](const HttpResponse &response) {
+    httpClient->get(settingsProtoEndpoint(UserSettingsProtoType::FRECENCY), {}, [self, callback](const HttpResponse &response) {
         if (!response.success) {
             QString err = QStringLiteral("status=%1 error=%2")
                                   .arg(response.statusCode)
@@ -1721,7 +1657,7 @@ void Client::patchFrecencySettings(const QByteArray &partialProto,
         payload["required_data_version"] = static_cast<qint64>(*requiredDataVersion);
 
     QPointer<Client> self(this);
-    httpClient->patch(frecencySettingsEndpoint(), payload,
+    httpClient->patch(settingsProtoEndpoint(UserSettingsProtoType::FRECENCY), payload,
                       [self, callback](const HttpResponse &response) {
                           FrecencyPatchResult result;
                           result.rateLimited = response.rateLimited();
