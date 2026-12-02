@@ -87,6 +87,8 @@ public:
     [[nodiscard]] const QString &currentGatewaySessionId() const { return gatewaySessionId; }
     [[nodiscard]] bool isSelfMuted() const { return selfMute; }
     [[nodiscard]] bool isSelfDeafened() const { return selfDeaf; }
+    // a new direct message: mixed into the call when in one, otherwise on the chosen output; nothing while deafened
+    void playMessageSound();
     [[nodiscard]] bool isSelfVideo() const { return selfVideo; }
 
     // announced by rtcConnectionCreated before it starts and by rtcConnectionClosing at its end
