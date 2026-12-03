@@ -843,6 +843,12 @@ void Gateway::sendPresenceUpdate(const UpdatePresence &presence)
     sendPayload(msg.toJson());
 }
 
+QString Gateway::currentSessionId()
+{
+    std::lock_guard<std::mutex> lock(sessionMutex);
+    return sessionId;
+}
+
 void Gateway::sendCallConnect(Core::Snowflake channelId)
 {
     ConnectCall msg;
@@ -994,7 +1000,7 @@ void Gateway::identify()
 
     UpdatePresence presence;
     presence.status = "unknown";
-    presence.since = 0;
+    presence.since = qint64(0);
     presence.afk = false;
 
     ClientState clientState;

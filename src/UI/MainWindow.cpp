@@ -5,6 +5,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMessageBox>
+#include <QDateTime>
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
@@ -75,6 +76,7 @@
 #include "Core/MemberListManager.hpp"
 #include "Core/Presence/PresenceManager.hpp"
 #include "Core/Session.hpp"
+#include "IdleMonitor.hpp"
 #include "Core/Theme/Manager.hpp"
 #ifndef ACHERON_NO_VOICE
 #include "Core/Audio/VoiceManager.hpp"
@@ -2962,6 +2964,50 @@ void MainWindow::setupMenu()
     });
 }
 
+// show the accounts as Idle after a while away from the computer, like the official client
+void MainWindow::setupAutoIdle()
+{
+    idleMonitor = new IdleMonitor(this);
+    idleTimer = new QTimer(this);
+    connect(idleTimer, &QTimer::timeout, this, &MainWindow::checkAutoIdle);
+    idleTimer->start(AutoIdleCheckMs);
+}
+
+void MainWindow::checkAutoIdle()
+{
+    QSettings settings;
+    const bool enabled = settings.value("presence/auto_idle", true).toBool();
+    const qint64 afterMs = qint64(qBound(1, settings.value("presence/auto_idle_minutes", 10).toInt(), 720)) * 60 * 1000;
+    if (!enabled) {
+        setAway(0);
+        return;
+    }
+    const QPointer<MainWindow> self(this);
+    idleMonitor->query([self, afterMs](qint64 idleMs) {
+        if (!self)
+            return;
+        bool inCall = false; // talking without touching the keyboard isn't being away
+        for (const auto &instance : self->session->getClients())
+            inCall = inCall || (instance && instance->isInVoice());
+        if (idleMs < afterMs || inCall)
+            self->setAway(0);
+        else if (self->awaySinceMs == 0)
+            self->setAway(QDateTime::currentMSecsSinceEpoch() - idleMs);
+        else
+            self->setAway(self->awaySinceMs);
+    });
+}
+
+void MainWindow::setAway(qint64 sinceMs)
+{
+    awaySinceMs = sinceMs;
+    for (const auto &instance : session->getClients()) // each skips it if nothing changed, and new accounts catch up
+        if (instance)
+            instance->ownStatus()->setAway(sinceMs);
+    // while away, look again sooner so coming back shows as Online within seconds
+    idleTimer->setInterval(sinceMs > 0 ? AutoIdleReturnCheckMs : AutoIdleCheckMs);
+}
+
 void MainWindow::setupStatusMenu()
 {
     QMenu *statusMenu = menuBar()->addMenu(tr("S&tatus"));
@@ -2984,6 +3030,7 @@ void MainWindow::setupStatusMenu()
     });
 
     statusMenu->addSeparator();
+    setupAutoIdle();
     QAction *customStatusAction = statusMenu->addAction(tr("Set &Custom Status..."));
     connect(customStatusAction, &QAction::triggered, this, &MainWindow::openCustomStatusPopup);
 

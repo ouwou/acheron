@@ -205,12 +205,33 @@ void OwnStatus::updatePresence()
     outlet.sendPresence(next);
 }
 
+void OwnStatus::setAway(qint64 sinceMs)
+{
+    if ((sinceMs > 0) == (awaySinceMs > 0))
+        return;
+    awaySinceMs = sinceMs;
+    updatePresence();
+}
+
+void OwnStatus::setOtherSessionInUse(bool inUse)
+{
+    if (inUse == otherSessionInUse)
+        return;
+    otherSessionInUse = inUse;
+    updatePresence();
+}
+
 Discord::UpdatePresence OwnStatus::presence() const
 {
+    // away: always said (Discord sends pushes to the phone then), but shown as Idle only when the chosen
+    // status is Online and none of the user's other sessions is in use
+    const bool away = awaySinceMs > 0;
+    const bool idle = away && !otherSessionInUse && status() == "online";
+
     Discord::UpdatePresence presence;
-    presence.status = status();
-    presence.since = 0;
-    presence.afk = false;
+    presence.status = idle ? QStringLiteral("idle") : status();
+    presence.since = away ? awaySinceMs : 0;
+    presence.afk = away;
 
     const std::optional<Proto::CustomStatus> custom = customStatus();
     if (custom && status() != "invisible")
