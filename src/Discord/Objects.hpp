@@ -112,7 +112,8 @@ struct CustomStatusActivity : Acheron::Core::JsonUtils::JsonObject
 struct UpdatePresence : Acheron::Core::JsonUtils::JsonObject
 {
     Field<QString> status;
-    Field<int> since;
+    // when the user went idle, in ms since the epoch; 0 if not
+    Field<qint64> since;
     Field<QList<CustomStatusActivity>> activities;
     Field<bool> afk;
 
