@@ -294,6 +294,18 @@ EmojiManager::UsabilityContext EmojiManager::usabilityIn(Snowflake channelId) co
     return usability;
 }
 
+std::optional<Discord::Emoji> EmojiManager::usableCustomEmoji(Snowflake emojiId)
+{
+    const QList<CustomEmoji> &customs = customEmojis();
+    const auto it = customCandidateIndex.constFind(emojiId);
+    if (it == customCandidateIndex.constEnd())
+        return std::nullopt;
+
+    UsabilityContext usability = usabilityIn(Snowflake());
+    const CustomEmoji &custom = customs.at(it.value());
+    return isUsable(custom, usability) ? std::optional(custom.emoji) : std::nullopt;
+}
+
 QList<EmojiManager::RankedEmoji> EmojiManager::rankedMatches(const QString &query, Snowflake channelId, FrecencyTracker &tracker)
 {
     const QueryMatcher matcher(query);

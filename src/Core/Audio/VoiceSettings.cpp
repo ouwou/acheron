@@ -26,6 +26,7 @@ const char *const OPUS_BITRATE_MODE_KEY = "voice/codec/bitrate_mode";
 const char *const OPUS_MAX_BANDWIDTH_KEY = "voice/codec/max_bandwidth";
 const char *const OPUS_FRAME_DURATION_KEY = "voice/codec/frame_duration";
 const char *const OPUS_LSB_DEPTH_KEY = "voice/codec/lsb_depth";
+const char *const JOIN_LEAVE_SOUNDS_KEY = "voice/join_leave_sounds";
 const char *const USER_VOLUMES_GROUP = "voice/user_volumes";
 const char *const USER_MUTES_GROUP = "voice/user_mutes";
 
@@ -67,6 +68,7 @@ VoiceSettings VoiceSettings::load()
     settings.opusMaxBandwidth = stored.value(OPUS_MAX_BANDWIDTH_KEY, defaults.opusMaxBandwidth).toInt();
     settings.opusFrameDuration = stored.value(OPUS_FRAME_DURATION_KEY, defaults.opusFrameDuration).toInt();
     settings.opusLsbDepth = stored.value(OPUS_LSB_DEPTH_KEY, defaults.opusLsbDepth).toInt();
+    settings.joinLeaveSounds = stored.value(JOIN_LEAVE_SOUNDS_KEY, defaults.joinLeaveSounds).toBool();
     return settings;
 }
 
@@ -91,6 +93,7 @@ void VoiceSettings::saveAndApply() const
     stored.setValue(OPUS_MAX_BANDWIDTH_KEY, opusMaxBandwidth);
     stored.setValue(OPUS_FRAME_DURATION_KEY, opusFrameDuration);
     stored.setValue(OPUS_LSB_DEPTH_KEY, opusLsbDepth);
+    stored.setValue(JOIN_LEAVE_SOUNDS_KEY, joinLeaveSounds);
     VoiceSettingsNotifier *notifier = VoiceSettingsNotifier::instance();
     emit notifier->changed();
 }

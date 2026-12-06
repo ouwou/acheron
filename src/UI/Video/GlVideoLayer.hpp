@@ -32,6 +32,7 @@ public:
     void invalidateOverlays() { overlaysStale = true; }
     [[nodiscard]] bool drawsFromCard() const { return shown == Shown::OnCard; }
     [[nodiscard]] QImage snapshot();
+    void closeCard();
 
 protected:
     bool event(QEvent *event) override;
@@ -61,7 +62,6 @@ private:
     void setupGl();
     void releaseGl();
     void forgetGl();
-    void closeCard();
     void updateFromCard(bool onCard);
 #ifdef ACHERON_HAVE_DMABUF
     void takeFromCard(const AVFrame *frame, quint64 serial);

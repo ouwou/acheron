@@ -61,10 +61,50 @@ struct ClientProperties : Acheron::Core::JsonUtils::JsonObject
         insert(obj, "client_launch_id", clientLaunchId);
         insert(obj, "launch_signature", launchSignature);
         insert(obj, "client_app_state", clientAppState);
+        insert(obj, "client_heartbeat_session_id", clientHeartbeatSessionId);
         insert(obj, "is_fast_connect", isFastConnect);
         insert(obj, "gateway_connect_reasons", gatewayConnectReasons);
-        insert(obj, "client_heartbeat_session_id", clientHeartbeatSessionId);
 
+        return obj;
+    }
+};
+
+struct CustomStatusEmoji : Acheron::Core::JsonUtils::JsonObject
+{
+    Field<Core::Snowflake, false, true> id; // null for unicode emojis
+    Field<QString> name;
+    Field<bool> animated;
+
+    Core::OrderedJson toJson() const
+    {
+        Core::OrderedJson obj;
+        insert(obj, "id", id);
+        insert(obj, "name", name);
+        insert(obj, "animated", animated);
+        return obj;
+    }
+};
+
+struct CustomStatusActivity : Acheron::Core::JsonUtils::JsonObject
+{
+    Field<QString, true> state;
+    Field<CustomStatusEmoji, false, true> emoji = nullptr;
+    Field<QString, true> label;
+    qint64 expiresAtMs = 0; // 0 never expires
+
+    Core::OrderedJson toJson() const
+    {
+        Core::OrderedJson obj;
+        obj.insert("name", QStringLiteral("Custom Status"));
+        obj.insert("type", 4);
+        insert(obj, "state", state);
+        if (expiresAtMs > 0)
+            obj.insert("timestamps", Core::OrderedJson().insert("end", expiresAtMs));
+        insert(obj, "emoji", emoji);
+        insert(obj, "details", label);
+        Core::OrderedJson metadata;
+        insert(metadata, "label", label);
+        obj.insert("metadata", metadata);
         return obj;
     }
 };
@@ -73,6 +113,7 @@ struct UpdatePresence : Acheron::Core::JsonUtils::JsonObject
 {
     Field<QString> status;
     Field<int> since;
+    Field<QList<CustomStatusActivity>> activities;
     Field<bool> afk;
 
     Core::OrderedJson toJson() const
@@ -80,7 +121,7 @@ struct UpdatePresence : Acheron::Core::JsonUtils::JsonObject
         Core::OrderedJson obj;
         insert(obj, "status", status);
         insert(obj, "since", since);
-        obj.insert("activities", QJsonArray());
+        insert(obj, "activities", activities);
         insert(obj, "afk", afk);
         return obj;
     }

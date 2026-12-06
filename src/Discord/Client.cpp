@@ -35,9 +35,9 @@ Proto::GuildFolders guildFoldersFromLegacy(const QList<GuildFolderEntry> &entrie
     return result;
 }
 
-QString frecencySettingsEndpoint()
+QString settingsProtoEndpoint(UserSettingsProtoType type)
 {
-    return "/users/@me/settings-proto/" + QString::number(int(UserSettingsProtoType::FRECENCY));
+    return "/users/@me/settings-proto/" + QString::number(int(type));
 }
 
 std::optional<Proto::FrecencyUserSettings> decodeFrecencySettings(const QJsonObject &obj)
@@ -132,6 +132,7 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
 {
     gateway = new Gateway(token, gatewayUrl, identity, proxy, this);
     httpClient = new HttpClient(baseUrl, token, identity, proxy, captchaResolver, this);
+    messageQueue = new MessageQueue(this);
 
     heartbeatSessionTimer = new QTimer(this);
     heartbeatSessionTimer->setInterval(15 * 60 * 1000);
@@ -152,6 +153,7 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
             [this] { setState(Core::ConnectionState::Disconnected); });
 
     connect(gateway, &Gateway::gatewayReady, this, &Client::onGatewayReady);
+    connect(gateway, &Gateway::gatewayResumed, this, &Client::resumed);
     connect(gateway, &Gateway::gatewayReadySupplemental, this, &Client::onGatewayReadySupplemental);
     connect(gateway, &Gateway::gatewayMessageCreate, this, &Client::onGatewayMessageCreate);
     connect(gateway, &Gateway::gatewayMessageUpdate, this, &Client::onGatewayMessageUpdate);
@@ -160,6 +162,8 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
     connect(gateway, &Gateway::gatewayChannelCreate, this, &Client::onGatewayChannelCreate);
     connect(gateway, &Gateway::gatewayChannelUpdate, this, &Client::onGatewayChannelUpdate);
     connect(gateway, &Gateway::gatewayChannelDelete, this, &Client::onGatewayChannelDelete);
+    connect(gateway, &Gateway::gatewayChannelPinsUpdate, this, &Client::onGatewayChannelPinsUpdate);
+    connect(gateway, &Gateway::gatewayChannelPinsAck, this, &Client::onGatewayChannelPinsAck);
     connect(gateway, &Gateway::gatewayThreadCreate, this, &Client::onGatewayThreadCreate);
     connect(gateway, &Gateway::gatewayThreadUpdate, this, &Client::onGatewayThreadUpdate);
     connect(gateway, &Gateway::gatewayThreadDelete, this, &Client::onGatewayThreadDelete);
@@ -208,9 +212,9 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
     connect(gateway, &Gateway::gatewayPresenceUpdate, this, &Client::presenceUpdated);
     connect(gateway, &Gateway::gatewayPresencesReplace, this, &Client::presencesReplaced);
     connect(gateway, &Gateway::gatewaySessionsReplace, this, &Client::sessionsReplaced);
-    connect(gateway, &Gateway::reconnecting, this, [this](int attempt, int maxAttempts) {
+    connect(gateway, &Gateway::reconnecting, this, [this](int attempt) {
         setState(Core::ConnectionState::Connecting);
-        emit reconnecting(attempt, maxAttempts);
+        emit reconnecting(attempt);
     });
 }
 
@@ -508,6 +512,30 @@ void Client::searchThreads(Snowflake channelId, bool archived, int offset, Threa
             });
 }
 
+void Client::fetchMessagePins(Snowflake channelId, int limit, std::optional<QDateTime> pinnedBefore, MessagePinsCallback callback)
+{
+    QString endpoint = "/channels/" + QString::number(channelId) + "/messages/pins";
+    QUrlQuery query;
+    query.addQueryItem("limit", QString::number(limit));
+    if (pinnedBefore)
+        query.addQueryItem("before", pinnedBefore->toUTC().toString(Qt::ISODateWithMs));
+
+    httpClient->get(endpoint, query, [channelId, callback](const HttpResponse &response) {
+        if (!response.success) {
+            qCWarning(LogDiscord) << "Failed to fetch pins for channel" << channelId << ":" << response.error;
+            callback(Core::Result<MessagePinsPage>::makeError(response.error));
+            return;
+        }
+
+        const QJsonObject obj = QJsonDocument::fromJson(response.body).object();
+        MessagePinsPage page;
+        for (const QJsonValue &val : obj.value("items").toArray())
+            page.newestFirst.append(MessagePin::fromJson(val.toObject()));
+        page.hasMore = obj.value("has_more").toBool();
+        callback(Core::Result<MessagePinsPage>::makeOk(page));
+    });
+}
+
 void Client::createForumThread(Snowflake forumId, const QString &name,
                                const QList<Snowflake> &appliedTags, const QString &content,
                                const QString &nonce,
@@ -674,21 +702,28 @@ void Client::onGatewayReadySupplemental(const ReadySupplemental &data)
 void Client::onGatewayUserSettingsProtoUpdate(const UserSettingsProtoUpdate &event)
 {
     if (event.type.get() == UserSettingsProtoType::PRELOADED) {
-        auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
+        const auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
 
         if (event.partial.hasValue() && event.partial.get()) {
             settings.mergeFrom(updated);
+            applyDiscordLocale();
+            emit settingsChanged();
         } else {
-            if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
-                updated.guildFolders = settings.guildFolders;
-            settings = updated;
+            replaceSettings(updated);
         }
-
-        applyDiscordLocale();
-        emit settingsChanged();
     }
 
     emit userSettingsProtoUpdated(event);
+}
+
+void Client::replaceSettings(Proto::PreloadedUserSettings updated)
+{
+    if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
+        updated.guildFolders = settings.guildFolders;
+    settings = updated;
+
+    applyDiscordLocale();
+    emit settingsChanged();
 }
 
 void Client::applyDiscordLocale()
@@ -777,6 +812,16 @@ void Client::onGatewayChannelDelete(const ChannelDelete &event)
     emit channelDeleted(event);
 }
 
+void Client::onGatewayChannelPinsUpdate(const ChannelPinsUpdate &event)
+{
+    emit channelPinsUpdated(event);
+}
+
+void Client::onGatewayChannelPinsAck(const ChannelPinsAck &event)
+{
+    emit channelPinsAcked(event);
+}
+
 void Client::onGatewayThreadCreate(const ChannelCreate &event)
 {
     const Channel &thread = event.channel.get();
@@ -833,8 +878,18 @@ void Client::onGatewayGuildRoleDelete(const GuildRoleDelete &event)
     emit guildRoleDeleted(event);
 }
 
+// the official client sends this with a reply that should not ping its author, and with an edit of such a reply
+static QJsonObject allowedMentionsWithoutReplyPing()
+{
+    QJsonObject allowedMentions;
+    allowedMentions["parse"] = QJsonArray{ "users", "roles", "everyone" };
+    allowedMentions["replied_user"] = false;
+    return allowedMentions;
+}
+
 void Client::sendMessage(Snowflake channelId, const QString &content, const QString &nonce,
-                         Snowflake replyToMessageId, const QList<Core::PendingAttachment> &attachments)
+                         Snowflake replyToMessageId, bool mentionRepliedUser,
+                         const QList<Core::PendingAttachment> &attachments)
 {
     // todo extract to struct probably
     QJsonObject payload;
@@ -849,6 +904,9 @@ void Client::sendMessage(Snowflake channelId, const QString &content, const QStr
         messageReference["message_id"] = QString::number(replyToMessageId);
         messageReference["channel_id"] = QString::number(channelId);
         payload["message_reference"] = messageReference;
+
+        if (!mentionRepliedUser)
+            payload["allowed_mentions"] = allowedMentionsWithoutReplyPing();
     }
 
     if (!attachments.isEmpty()) {
@@ -861,14 +919,18 @@ void Client::sendMessage(Snowflake channelId, const QString &content, const QStr
             withFiles["attachments"] = attachmentsJson;
 
             QString endpoint = "/channels/" + QString::number(channelId) + "/messages";
-            httpClient->post(endpoint, withFiles, ContextProperties::location("chat_input"),
-                             [this, nonce](const HttpResponse &response) {
-                                 if (!response.success) {
-                                     qCWarning(LogDiscord) << "Failed to send message:" << response.error
-                                                           << "Status:" << response.statusCode;
-                                     emit messageSendFailed(nonce, response.error);
-                                 }
-                             });
+            messageQueue->enqueue(
+                    nonce,
+                    [this, endpoint, withFiles](HttpCallback done) {
+                        httpClient->post(endpoint, withFiles, ContextProperties::location("chat_input"), done);
+                    },
+                    [this, nonce](const HttpResponse &response) {
+                        if (!response.success) {
+                            qCWarning(LogDiscord) << "Failed to send message:" << response.error
+                                                  << "Status:" << response.statusCode;
+                            emit messageSendFailed(nonce, response.error);
+                        }
+                    });
         };
         state->onFailed = [this, nonce](const QString &error) {
             emit messageSendFailed(nonce, error);
@@ -884,17 +946,21 @@ void Client::sendMessage(Snowflake channelId, const QString &content, const QStr
     }
 
     QString endpoint = "/channels/" + QString::number(channelId) + "/messages";
-    httpClient->post(endpoint, payload, ContextProperties::location("chat_input"),
-                     [this, channelId, nonce](const HttpResponse &response) {
-                         if (!response.success) {
-                             qCWarning(LogDiscord) << "Failed to send message:" << response.error
-                                                   << "Status:" << response.statusCode;
-                             emit messageSendFailed(nonce, response.error);
-                             return;
-                         }
+    messageQueue->enqueue(
+            nonce,
+            [this, endpoint, payload](HttpCallback done) {
+                httpClient->post(endpoint, payload, ContextProperties::location("chat_input"), done);
+            },
+            [this, channelId, nonce](const HttpResponse &response) {
+                if (!response.success) {
+                    qCWarning(LogDiscord) << "Failed to send message:" << response.error
+                                          << "Status:" << response.statusCode;
+                    emit messageSendFailed(nonce, response.error);
+                    return;
+                }
 
-                         qCInfo(LogDiscord) << "Message sent successfully to channel" << channelId;
-                     });
+                qCInfo(LogDiscord) << "Message sent successfully to channel" << channelId;
+            });
 }
 
 void Client::uploadAttachmentsAndSend(const std::shared_ptr<UploadState> &state)
@@ -1037,6 +1103,8 @@ void Client::settleUpload(const std::shared_ptr<UploadState> &state)
 
 bool Client::cancelMessageSend(const QString &nonce)
 {
+    if (messageQueue->cancel(nonce))
+        return true;
     auto it = activeUploads.constFind(nonce);
     if (it == activeUploads.constEnd())
         return false;
@@ -1044,21 +1112,26 @@ bool Client::cancelMessageSend(const QString &nonce)
     return true;
 }
 
-void Client::editMessage(Snowflake channelId, Snowflake messageId, const QString &content)
+void Client::editMessage(Snowflake channelId, Snowflake messageId, const QString &content, bool keepReplyUnpinged)
 {
     QString endpoint = "/channels/" + QString::number(channelId) + "/messages/" +
                        QString::number(messageId);
 
     QJsonObject payload;
     payload["content"] = content;
+    if (keepReplyUnpinged)
+        payload["allowed_mentions"] = allowedMentionsWithoutReplyPing();
 
-    httpClient->patch(endpoint, payload, [this, channelId, messageId](const HttpResponse &response) {
-        if (!response.success)
-            qCWarning(LogDiscord) << "Failed to edit message" << messageId << "in channel"
-                                  << channelId << ":" << response.error;
-        else
-            qCInfo(LogDiscord) << "Message" << messageId << "edited in channel" << channelId;
-    });
+    messageQueue->enqueue(
+            QString::number(messageId),
+            [this, endpoint, payload](HttpCallback done) { httpClient->patch(endpoint, payload, done); },
+            [channelId, messageId](const HttpResponse &response) {
+                if (!response.success)
+                    qCWarning(LogDiscord) << "Failed to edit message" << messageId << "in channel"
+                                          << channelId << ":" << response.error;
+                else
+                    qCInfo(LogDiscord) << "Message" << messageId << "edited in channel" << channelId;
+            });
 }
 
 void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
@@ -1075,32 +1148,76 @@ void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
     });
 }
 
-void Client::pinMessage(Snowflake channelId, Snowflake messageId)
+static QString pinEndpoint(Snowflake channelId, Snowflake messageId)
 {
-    QString endpoint = "/channels/" + QString::number(channelId) + "/pins/" +
-                       QString::number(messageId);
+    return "/channels/" + QString::number(channelId) + "/messages/pins/" + QString::number(messageId);
+}
 
-    httpClient->put(endpoint, QJsonObject{}, [this, channelId, messageId](const HttpResponse &response) {
+static Core::Result<void> pinResult(const HttpResponse &response)
+{
+    if (response.success)
+        return Core::Result<void>::makeOk();
+    const ApiError error = ApiError::fromResponse(response);
+    return Core::Result<void>::makeError(error.message, error.code);
+}
+
+void Client::pinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback)
+{
+    httpClient->put(pinEndpoint(channelId, messageId), QJsonObject{}, [channelId, messageId, callback](const HttpResponse &response) {
         if (!response.success)
             qCWarning(LogDiscord) << "Failed to pin message" << messageId << "in channel"
                                   << channelId << ":" << response.error;
         else
             qCInfo(LogDiscord) << "Message" << messageId << "pinned in channel" << channelId;
+        callback(pinResult(response));
     });
 }
 
-void Client::unpinMessage(Snowflake channelId, Snowflake messageId)
+void Client::unpinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback)
 {
-    QString endpoint = "/channels/" + QString::number(channelId) + "/pins/" +
-                       QString::number(messageId);
-
-    httpClient->delete_(endpoint, [this, channelId, messageId](const HttpResponse &response) {
+    httpClient->delete_(pinEndpoint(channelId, messageId), [channelId, messageId, callback](const HttpResponse &response) {
         if (!response.success)
             qCWarning(LogDiscord) << "Failed to unpin message" << messageId << "in channel"
                                   << channelId << ":" << response.error;
         else
             qCInfo(LogDiscord) << "Message" << messageId << "unpinned from channel" << channelId;
+        callback(pinResult(response));
     });
+}
+
+static Client::ThreadReopenResult threadReopenFailure(const HttpResponse &response)
+{
+    using Result = Client::ThreadReopenResult;
+    const int code = ApiError::fromResponse(response).code;
+    if (code == ApiError::TooManyThreads)
+        return Result::TooManyThreads;
+    if (code == ApiError::TooManyAnnouncementThreads)
+        return Result::TooManyAnnouncementThreads;
+    if (response.rateLimited())
+        return Result::RateLimited;
+    if (response.statusCode == 403)
+        return Result::Forbidden;
+    return Result::Failed;
+}
+
+void Client::reopenThread(Snowflake threadId, ThreadReopenCallback callback)
+{
+    const QString endpoint = "/channels/" + QString::number(threadId);
+    httpClient->patch(endpoint, QJsonObject{ { "archived", false } }, [this, threadId, callback](const HttpResponse &response) {
+        if (!response.success) {
+            qCWarning(LogDiscord) << "Failed to reopen thread" << threadId << "with status" << response.statusCode << ":" << response.error;
+            callback(threadReopenFailure(response));
+            return;
+        }
+        // the official client applies the returned channel at once instead of waiting for THREAD_UPDATE
+        emit threadUpdated(ChannelUpdate::fromJson(QJsonDocument::fromJson(response.body).object()));
+        callback(ThreadReopenResult::Reopened);
+    });
+}
+
+void Client::ackPins(Snowflake channelId, PinCallback callback)
+{
+    httpClient->send(HttpClient::Method::POST, "/channels/" + QString::number(channelId) + "/pins/ack", {}, {}, actionHandler("Acking pins", std::move(callback)));
 }
 
 namespace {
@@ -1210,6 +1327,11 @@ void Client::leaveGuild(Snowflake guildId)
 void Client::debugForceReconnect()
 {
     gateway->debugForceReconnect();
+}
+
+void Client::debugForceReidentify()
+{
+    gateway->debugForceReidentify();
 }
 
 void Client::setVoiceConnected(bool connected)
@@ -1385,6 +1507,37 @@ void Client::sendVoiceStateUpdate(Snowflake guildId, Snowflake channelId, bool s
     gateway->sendVoiceStateUpdate(guildId, channelId, selfMute, selfDeaf, selfVideo);
 }
 
+void Client::sendPresenceUpdate(const UpdatePresence &presence)
+{
+    gateway->sendPresenceUpdate(presence);
+}
+
+void Client::patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback)
+{
+    QJsonObject payload;
+    payload["settings"] = QString::fromLatin1(partialProto.toBase64());
+
+    QPointer<Client> self(this);
+    httpClient->patch(settingsProtoEndpoint(UserSettingsProtoType::PRELOADED), payload, [self, callback](const HttpResponse &response) {
+        SettingsPatchResult result;
+        result.success = response.success;
+        result.rateLimited = response.rateLimited();
+        result.retryAfterMs = response.retryAfterMs;
+
+        if (!response.success) {
+            result.error = ApiError::fromResponse(response).message;
+            qCWarning(LogDiscord) << "Failed to patch settings:" << response.statusCode << result.error;
+        } else if (self) {
+            const QString saved = QJsonDocument::fromJson(response.body).object().value("settings").toString();
+            result.settingsReceived = !saved.isEmpty();
+            if (result.settingsReceived)
+                self->replaceSettings(Proto::PreloadedUserSettings::fromBase64(saved));
+        }
+
+        callback(result);
+    });
+}
+
 void Client::sendCallConnect(Snowflake channelId)
 {
     gateway->sendCallConnect(channelId);
@@ -1447,9 +1600,9 @@ void Client::requestGuildMembers(Snowflake guildId, const QList<Snowflake> &user
     gateway->requestGuildMembers(guildId, userIds, presences);
 }
 
-void Client::queryGuildMembers(Snowflake guildId, const QString &query, int limit)
+void Client::queryGuildMembers(Snowflake guildId, const QString &query, int limit, bool presences)
 {
-    gateway->queryGuildMembers(guildId, query, limit, false);
+    gateway->queryGuildMembers(guildId, query, limit, presences);
 }
 
 [[nodiscard]] const Proto::PreloadedUserSettings &Client::getSettings() const
@@ -1470,7 +1623,7 @@ bool Client::isPremium() const
 void Client::fetchFrecencySettings(FrecencyCallback callback)
 {
     QPointer<Client> self(this);
-    httpClient->get(frecencySettingsEndpoint(), {}, [self, callback](const HttpResponse &response) {
+    httpClient->get(settingsProtoEndpoint(UserSettingsProtoType::FRECENCY), {}, [self, callback](const HttpResponse &response) {
         if (!response.success) {
             QString err = QStringLiteral("status=%1 error=%2")
                                   .arg(response.statusCode)
@@ -1504,7 +1657,7 @@ void Client::patchFrecencySettings(const QByteArray &partialProto,
         payload["required_data_version"] = static_cast<qint64>(*requiredDataVersion);
 
     QPointer<Client> self(this);
-    httpClient->patch(frecencySettingsEndpoint(), payload,
+    httpClient->patch(settingsProtoEndpoint(UserSettingsProtoType::FRECENCY), payload,
                       [self, callback](const HttpResponse &response) {
                           FrecencyPatchResult result;
                           result.rateLimited = response.rateLimited();

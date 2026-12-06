@@ -15,6 +15,7 @@
 #include "MemberList/MemberListDelegate.hpp"
 #include "TabBar/TabBar.hpp"
 #include "GuildSettings/GuildSettingsSection.hpp"
+#include "Discord/Client.hpp"
 #include "Discord/Entities.hpp"
 
 namespace Acheron {
@@ -30,9 +31,11 @@ struct TypingStart;
 namespace UI {
 class ChatView;
 class ChatModel;
+class MemberSearch;
 class ForumBrowser;
 class ForumPostModel;
 class ThreadBrowserPopup;
+class PinnedMessagesPopup;
 class ChannelTreeModel;
 class ChannelFilterProxyModel;
 class AccountsWindow;
@@ -79,6 +82,7 @@ private slots:
     void onChannelPermissionsChanged(Core::Snowflake channelId);
     void onSplitterMoved();
     void onTotalMentionCountChanged(int count, int previousCount);
+    void onSessionReady(const Discord::Ready &ready);
 
 private:
     void switchActiveInstance(Core::ClientInstance *instance);
@@ -97,6 +101,8 @@ private:
                           QSet<QString> &presentAccounts) const;
     void forEachSourceNode(const std::function<void(const QModelIndex &, ChannelNode *)> &fn) const;
     QString treeNodeKey(const ChannelNode *node) const;
+    void keepLiveTreeState();
+    void reselectAfterRepopulation(Core::Snowflake accountId);
     void maybeActivatePendingChannel(Core::Snowflake accountId);
     QColor resolveRoleColor(Core::Snowflake userId, Core::Snowflake guildId);
     void refreshGuildRoleData(Core::Snowflake guildId);
@@ -153,6 +159,8 @@ private:
 private:
     void setupUi();
     void setupMenu();
+    void setupStatusMenu();
+    void openCustomStatusPopup();
 
     [[nodiscard]] TabEntry makeTabEntry(ChannelNode *node, ChannelNode *accountNode) const;
 
@@ -174,7 +182,14 @@ private:
     void openThreadBrowser();
     void navigateToChannel(Core::Snowflake channelId);
     void jumpToMessageLink(Core::Snowflake channelId, Core::Snowflake messageId);
-    void setThreadBrowserTarget(Core::Snowflake channelId);
+    void setChannelToolbarTargets(Core::Snowflake threadBrowserChannel, Core::Snowflake pinsChannel);
+    void openPinnedMessages();
+    void openPinnedMessagesOf(Core::Snowflake channelId);
+    void onPinsReadStateChanged(Core::Snowflake channelId);
+    void ackPinsIfUnread();
+    void showPinFailure(Core::Snowflake channelId, int errorCode, const QString &errorMessage);
+    void showThreadReopenFailure(Core::Snowflake threadId, Discord::Client::ThreadReopenResult result);
+    void offerUnpinRetry(Core::Snowflake channelId, Core::Snowflake messageId);
 
     void openReactionPicker(Core::Snowflake channelId, Core::Snowflake messageId, const QRect &globalAnchor);
     void openReactors(Core::Snowflake channelId, Core::Snowflake messageId, const std::optional<Core::ReactionRef> &selected);
@@ -230,10 +245,14 @@ private:
     TabBar *tabBar;
     QWidget *channelToolbar = nullptr;
     QToolButton *threadBrowserButton = nullptr;
+    QToolButton *pinsButton = nullptr;
+    QWidget *pinsUnreadDot = nullptr;
     ChannelTopicLine *channelTopicLine = nullptr;
     Core::Snowflake channelTopicChannelId = Core::Snowflake::Invalid;
     ThreadBrowserPopup *threadBrowser = nullptr;
     Core::Snowflake threadBrowserChannelId = Core::Snowflake::Invalid;
+    PinnedMessagesPopup *pinnedMessages = nullptr;
+    Core::Snowflake pinsChannelId = Core::Snowflake::Invalid;
 
     struct PendingLinkJump
     {
@@ -273,6 +292,7 @@ private:
     Core::ClientInstance *currentInstance = nullptr;
 
     Core::Snowflake cachedGuildId = Core::Snowflake::Invalid;
+    MemberSearch *memberSearch = nullptr;
     QHash<Core::Snowflake, QColor> userColorCache; // current guild
 
     QSet<Core::Snowflake> instancesSignalsConnected;

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include <QPointer>
 #include <QSet>
 #include <QTimer>
 
@@ -71,8 +72,25 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     messageManager->setChannelLinkResolver([this](const Markdown::ChannelLinkRef &ref) {
         return channelLinkParts(ref);
     });
+    messageManager->setRoleResolver([this](Snowflake roleId, Snowflake sourceChannelId) -> std::optional<Markdown::RoleMention> {
+        const Snowflake guildId = client->getGuildIdForChannel(sourceChannelId);
+        if (!guildId.isValid())
+            return std::nullopt;
+        auto role = roleRepo.getRole(guildId, roleId);
+        if (!role || !role->name.hasValue())
+            return std::nullopt;
+        return Markdown::RoleMention{ role->name.get(), role->color.valueOr(0) };
+    });
 
     permissionManager = new PermissionManager(info.id, this);
+    messageManager->pins()->setThreadReopenRule([this](Snowflake channelId) {
+        const std::optional<Discord::Channel> thread = getChannel(channelId);
+        if (!thread || !thread->isThread() || !thread->isArchived())
+            return false;
+        const bool locked = thread->threadMetadata->locked.valueOr(false);
+        const Snowflake permissionChannel = thread->parentId.hasValue() ? thread->parentId.get() : channelId;
+        return !locked || permissionManager->hasChannelPermission(accountId(), permissionChannel, Discord::Permission::MANAGE_THREADS);
+    });
     readStateManager = new ReadStateManager(info.id, permissionManager, this);
     forumManager = new ForumManager(client, channelRepo, readStateManager, this);
     memberListManager = new MemberListManager(channelRepo, roleRepo, this);
@@ -81,6 +99,11 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     presenceManager = new PresenceManager(this);
     emojiManager = new EmojiManager(client, this, this);
     favoriteGifManager = new FavoriteGifs(client, this);
+    ownStatusManager = new OwnStatus(
+            { [this](const Discord::UpdatePresence &presence) { client->sendPresenceUpdate(presence); },
+              [this](const QByteArray &patch, Discord::SettingsPatchCallback done) { client->patchSettings(patch, std::move(done)); },
+              [this](Snowflake emojiId) { return customStatusEmoji(emojiId); } },
+            this);
     messageManager->setEmojiManager(emojiManager);
 
     callStore = new CallStore(this);
@@ -103,6 +126,18 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(voiceManager, &Audio::VoiceManager::voiceConnected, this, &ClientInstance::onVoiceConnected);
     connect(voiceManager, &Audio::VoiceManager::voiceDisconnected, this, &ClientInstance::onVoiceDisconnected);
     connect(voiceManager, &Audio::VoiceManager::selfAudioToggled, this, &ClientInstance::onSelfAudioToggled);
+    voiceManager->setChannelKindLookup([this](Snowflake channelId) {
+        Audio::VoiceChannelKind kind;
+        const std::optional<Discord::Channel> channel = getChannel(channelId);
+        if (!channel)
+            return kind;
+        kind.stage = channel->type.get() == Discord::ChannelType::GUILD_STAGE_VOICE;
+        if (channel->guildId.hasValue()) {
+            const std::optional<Discord::Guild> guild = getGuild(channel->guildId.get());
+            kind.afk = guild && guild->afkChannelId.hasValue() && guild->afkChannelId.get() == channelId;
+        }
+        return kind;
+    });
 #endif
 #ifdef ACHERON_HAVE_VIDEO
     streamWatch = new StreamWatcher(client, streamManager, voiceManager, this);
@@ -182,7 +217,6 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
         presenceManager->setSelfUserId(ready.user->id.get());
         presenceManager->reset();
-        presenceManager->applyProtoStatus(client->getSettings());
         if (ready.mergedPresences.hasValue())
             presenceManager->loadMergedPresences(ready.mergedPresences.get(), guildIds);
 
@@ -204,6 +238,8 @@ ClientInstance::ClientInstance(const AccountInfo &info,
             for (const auto &channel : ready.privateChannels.get())
                 readStateManager->registerPrivateChannel(channel);
         }
+
+        ownStatusManager->handleReady(client->getSettings());
 
         emit detailsUpdated(account);
         emit this->ready(ready);
@@ -236,15 +272,17 @@ ClientInstance::ClientInstance(const AccountInfo &info,
                 }
 
 #ifndef ACHERON_NO_VOICE
+                QList<Discord::VoiceState> voiceStates;
                 for (const auto &guild : data.guilds.get()) {
                     if (!guild.voiceStates.hasValue())
                         continue;
                     for (auto vs : guild.voiceStates.get()) {
                         if (!vs.guildId.hasValue())
                             vs.guildId = guild.id.get();
-                        voiceManager->handleVoiceStateUpdate(vs);
+                        voiceStates.append(vs);
                     }
                 }
+                voiceManager->handleVoiceStates(voiceStates);
 #endif
             });
 
@@ -273,7 +311,12 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(client, &Discord::Client::frecencySettingsReceived, emojiManager, &EmojiManager::onFrecencySettingsReceived);
     connect(client, &Discord::Client::userSettingsProtoUpdated, favoriteGifManager, &FavoriteGifs::onUserSettingsProtoUpdated);
     connect(client, &Discord::Client::frecencySettingsReceived, favoriteGifManager, &FavoriteGifs::onFrecencySettingsReceived);
-    connect(client, &Discord::Client::settingsChanged, this, [this]() { presenceManager->applyProtoStatus(client->getSettings()); });
+
+    connect(client, &Discord::Client::settingsChanged, this, [this]() { ownStatusManager->handleSettingsChanged(client->getSettings()); });
+    connect(client, &Discord::Client::resumed, ownStatusManager, &OwnStatus::handleResumed);
+    connect(client, &Discord::Client::reconnecting, ownStatusManager, &OwnStatus::handleReconnecting);
+    connect(client, &Discord::Client::guildEmojisUpdated, ownStatusManager, &OwnStatus::updatePresence);
+    connect(ownStatusManager, &OwnStatus::changed, this, [this]() { presenceManager->applyOwnStatus(*ownStatusManager); });
 
     connect(client, &Discord::Client::presenceUpdated, presenceManager, &PresenceManager::onPresenceUpdate);
     connect(client, &Discord::Client::presencesReplaced, presenceManager, &PresenceManager::onPresencesReplace);
@@ -282,6 +325,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(client, &Discord::Client::guildMembersChunk, presenceManager, &PresenceManager::onGuildMembersChunk);
 
     connect(client, &Discord::Client::guildCreated, this, &ClientInstance::onGuildCreated);
+    connect(client, &Discord::Client::guildCreated, ownStatusManager, &OwnStatus::updatePresence);
     connect(client, &Discord::Client::guildUpdated, this, &ClientInstance::onGuildUpdated);
     connect(client, &Discord::Client::guildDeleted, this, &ClientInstance::onGuildDeleted);
     connect(client, &Discord::Client::channelCreated, this, &ClientInstance::onChannelCreated);
@@ -306,6 +350,8 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(messageManager, &MessageManager::membersLearnedFromMessage, this, &ClientInstance::membersUpdated);
 
     connect(client, &Discord::Client::messageAcked, readStateManager, &ReadStateManager::onMessageAck);
+    connect(client, &Discord::Client::channelPinsUpdated, readStateManager, &ReadStateManager::onChannelPinsUpdate);
+    connect(client, &Discord::Client::channelPinsAcked, readStateManager, &ReadStateManager::onChannelPinsAck);
     connect(client, &Discord::Client::userGuildSettingsUpdated, readStateManager, &ReadStateManager::onUserGuildSettingsUpdate);
     connect(client, &Discord::Client::notificationSettingsUpdated, readStateManager, &ReadStateManager::onNotificationSettingsUpdate);
 
@@ -334,6 +380,8 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
     connect(readStateManager, &ReadStateManager::ackRequested, this, &ClientInstance::handleAckRequest);
     connect(readStateManager, &ReadStateManager::bulkAckRequested, this, &ClientInstance::handleBulkAckRequest);
+    connect(readStateManager, &ReadStateManager::pinsAckRequested, this, &ClientInstance::handlePinsAckRequest);
+    connect(readStateManager, &ReadStateManager::pinsReadStateChanged, this, &ClientInstance::pinsReadStateChanged);
 
     connect(client, &Discord::Client::voiceStateUpdated, this, &ClientInstance::onVoiceStateUpdated);
 
@@ -733,8 +781,11 @@ void ClientInstance::registerThreadReadState(const Discord::Channel &thread, Sno
 {
     if (guildId.isValid())
         readStateManager->registerChannelGuild(thread.id.get(), guildId);
+    if (thread.parentId.hasValue())
+        readStateManager->registerThreadParent(thread.id.get(), thread.parentId.get());
     if (thread.lastMessageId.hasValue())
         readStateManager->updateChannelLastMessageId(thread.id.get(), thread.lastMessageId.get());
+    readStateManager->registerChannelLastPin(thread);
 }
 
 void ClientInstance::cacheThread(const Discord::Channel &thread, Snowflake guildId)
@@ -884,6 +935,17 @@ std::optional<Discord::Channel> ClientInstance::getChannel(Snowflake channelId)
 bool ClientInstance::isThreadJoined(Snowflake threadId) const
 {
     return joinedThreads.contains(threadId);
+}
+
+QList<Discord::Channel> ClientInstance::joinedActiveThreads(Snowflake guildId) const
+{
+    QList<Discord::Channel> threads;
+    for (const Snowflake threadId : joinedThreads) {
+        const auto it = threadCache.constFind(threadId);
+        if (it != threadCache.constEnd() && it->guildId.hasValue() && it->guildId.get() == guildId && !it->isArchived())
+            threads.append(it.value());
+    }
+    return threads;
 }
 
 void ClientInstance::fetchThreadList(Snowflake channelId, bool archived, int offset, ThreadListPageCallback callback)
@@ -1341,19 +1403,32 @@ bool ClientInstance::isMessageMentioningMe(const Discord::Message &msg) const
         return !readStateManager->isChannelMuted(msg.channelId.get());
     }
 
-    Snowflake guildId = msg.guildId.get();
+    return mentionsAccount(msg, msg.guildId.get(), SuppressSettings::Honour);
+}
 
-    if (msg.mentionEveryone.hasValue() && msg.mentionEveryone.get() &&
-        !readStateManager->isSuppressEveryone(guildId))
-        return true;
+bool ClientInstance::chatHighlightsAsMention(const Discord::Message &msg, Snowflake guildId) const
+{
+    // the official message highlight ignores the server's suppress @everyone / @roles settings, only notifications honour them
+    return mentionsAccount(msg, guildId, SuppressSettings::Ignore);
+}
 
+bool ClientInstance::mentionsAccount(const Discord::Message &msg, Snowflake guildId, SuppressSettings suppress) const
+{
+    const bool honourSuppressSettings = suppress == SuppressSettings::Honour;
     if (msg.mentions.hasValue()) {
         for (const auto &user : msg.mentions.get())
             if (user.id.get() == account.id)
                 return true;
     }
 
-    if (!msg.mentionRoles.hasValue() || readStateManager->isSuppressRoles(guildId))
+    if (!guildId.isValid())
+        return false;
+
+    if (msg.mentionEveryone.hasValue() && msg.mentionEveryone.get() &&
+        !(honourSuppressSettings && readStateManager->isSuppressEveryone(guildId)))
+        return true;
+
+    if (!msg.mentionRoles.hasValue() || (honourSuppressSettings && readStateManager->isSuppressRoles(guildId)))
         return false;
 
     auto myRoles = userManager->getMemberRoles(guildId, account.id);
@@ -1379,6 +1454,38 @@ void ClientInstance::handleAckRequest(Snowflake channelId, Snowflake messageId)
         ackFlags = static_cast<int>(Discord::ReadStateFlag::IS_GUILD_CHANNEL);
     int lastViewed = ReadStateManager::daysSinceDiscordEpoch();
     client->ackMessage(channelId, messageId, ackFlags, lastViewed);
+}
+
+void ClientInstance::handlePinsAckRequest(Snowflake channelId)
+{
+    sendPinsAck(channelId, 1);
+}
+
+// same retry schedule as the official client
+void ClientInstance::sendPinsAck(Snowflake channelId, int attempt)
+{
+    constexpr int MaxAttempts = 3;
+    constexpr int RetryDelayStepMs = 2000;
+    const QPointer<ClientInstance> self(this);
+    client->ackPins(channelId, [self, channelId, attempt](const Result<void> &result) {
+        if (!self || result.success() || attempt >= MaxAttempts)
+            return;
+        QTimer::singleShot(attempt * RetryDelayStepMs, self, [self, channelId, attempt]() {
+            if (self)
+                self->sendPinsAck(channelId, attempt + 1);
+        });
+    });
+}
+
+bool ClientInstance::hasUnreadPins(Snowflake channelId)
+{
+    const std::optional<Discord::Channel> channel = getChannel(channelId);
+    if (!channel)
+        return false;
+    const Snowflake guildId = client->getGuildIdForChannel(channelId);
+    const Snowflake parentId = channel->parentId.hasValue() ? channel->parentId.get() : Snowflake::Invalid;
+    const bool isThread = channel->isThread();
+    return readStateManager->hasUnreadPins(channelId, guildId, parentId, isThread, isThread && isThreadJoined(channelId));
 }
 
 void ClientInstance::handleBulkAckRequest(const QList<QPair<Snowflake, Snowflake>> &pairs)
@@ -1535,6 +1642,24 @@ RelationshipManager *ClientInstance::relationships() const
 PresenceManager *ClientInstance::presences() const
 {
     return presenceManager;
+}
+
+OwnStatus *ClientInstance::ownStatus() const
+{
+    return ownStatusManager;
+}
+
+std::optional<Discord::CustomStatusEmoji> ClientInstance::customStatusEmoji(Snowflake emojiId) const
+{
+    const std::optional<Discord::Emoji> found = emojiManager->usableCustomEmoji(emojiId);
+    if (!found)
+        return std::nullopt;
+
+    Discord::CustomStatusEmoji emoji;
+    emoji.id = emojiId;
+    emoji.name = found->name.get();
+    emoji.animated = found->animated.valueOr(false);
+    return emoji;
 }
 
 MemberListManager *ClientInstance::memberList() const

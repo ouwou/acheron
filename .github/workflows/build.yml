@@ -7,7 +7,7 @@ on:
     branches: [master]
 
 env:
-  CURL_IMPERSONATE_VERSION: v2.0.0
+  CURL_IMPERSONATE_VERSION: v2.1.1
   # BtbN keeps only the last couple of weeks of daily autobuilds plus one build per
   # month, so pin a month-end tag: a daily one gets deleted out from under us and
   # every ffmpeg download starts 404ing.
@@ -23,10 +23,18 @@ env:
   # aqtinstall 3.3.0, still the newest release, cannot find Qt 6.11+ for Windows: the
   # repository moved to one folder per compiler (jurplel/install-qt-action#374).
   AQT_FOR_WINDOWS_QT6: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
+  # cache vcpkg's per-package archives, not vcpkg_installed: a newer compiler on the runner
+  # changes every package's abi so vcpkg rebuilt all of it, and an exact cache hit never
+  # saved the rebuilt one
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/vcpkg-archives
+  # ccache on linux and macos. the sloppiness is what lets it cache files built with the precompiled header
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
 
 jobs:
   build-windows:
-    runs-on: windows-latest
+    # not -latest: the same build took two to four times as long there as on this image
+    runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
@@ -50,12 +58,18 @@ jobs:
         run: |
           git -C vendor/vcpkg fetch --unshallow
           vendor/vcpkg/bootstrap-vcpkg.bat
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
+      - name: Restore vcpkg packages
+        id: vcpkg-restore
+        uses: actions/cache/restore@v4
         with:
-          path: build/vcpkg_installed
-          key: vcpkg-x64-windows-static-md-${{ hashFiles('vcpkg.json') }}
+          path: vcpkg-archives
+          key: vcpkg-archives-x64-windows-static-md-vs2022-qt6-${{ github.run_id }}
+          # the qt5 job's archives come from the same compiler and hold all of these
+          restore-keys: |
+            vcpkg-archives-x64-windows-static-md-vs2022-qt6-
+            vcpkg-archives-x64-windows-static-md-ffmpeg-vs2022-
 
       - name: Install curl-impersonate
         shell: pwsh
@@ -81,18 +95,36 @@ jobs:
           $inner = Get-ChildItem -Path ffmpeg-extract -Directory | Select-Object -First 1
           Move-Item -Path $inner.FullName -Destination ffmpeg
 
+      # ninja: msbuild only started on the app's own sources once every other project was built
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Configure
         shell: pwsh
         run: |
           $curlDir = "${{ github.workspace }}/curl-impersonate"
           $ffmpegDir = "${{ github.workspace }}/ffmpeg"
           cmake -B build -S . `
-            -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} `
+            -G "Ninja Multi-Config" `
+            -DCMAKE_CONFIGURATION_TYPES=${{ matrix.build_type }} `
             -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR;$ffmpegDir" `
             -DCURL_INCLUDE_DIR="$curlDir/include" `
             -DCURL_LIBRARY="$curlDir/lib/libcurl-impersonate_imp.lib" `
             -DBUILD_TESTS=ON
+
+      - name: Prune vcpkg packages
+        id: vcpkg-prune
+        continue-on-error: true
+        shell: bash
+        run: python .github/prune_vcpkg_archives.py build/vcpkg_installed vcpkg-archives vcpkg-archives-x64-windows-static-md-vs2022-qt6- >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg packages
+        if: steps.vcpkg-prune.outputs.key && steps.vcpkg-prune.outputs.key != steps.vcpkg-restore.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-archives
+          key: ${{ steps.vcpkg-prune.outputs.key }}
 
       - name: Build
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
@@ -140,7 +172,8 @@ jobs:
           path: acheron-windows-${{ matrix.build_type }}
 
   build-windows-minimal:
-    runs-on: windows-latest
+    # not -latest: the same build took two to four times as long there as on this image
+    runs-on: windows-2022
 
     steps:
       - uses: actions/checkout@v4
@@ -160,12 +193,18 @@ jobs:
         run: |
           git -C vendor/vcpkg fetch --unshallow
           vendor/vcpkg/bootstrap-vcpkg.bat
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
+      - name: Restore vcpkg packages
+        id: vcpkg-restore
+        uses: actions/cache/restore@v4
         with:
-          path: build/vcpkg_installed
-          key: vcpkg-x64-windows-static-md-${{ hashFiles('vcpkg.json') }}
+          path: vcpkg-archives
+          key: vcpkg-archives-x64-windows-static-md-vs2022-qt6-${{ github.run_id }}
+          # the qt5 job's archives come from the same compiler and hold all of these
+          restore-keys: |
+            vcpkg-archives-x64-windows-static-md-vs2022-qt6-
+            vcpkg-archives-x64-windows-static-md-ffmpeg-vs2022-
 
       - name: Install curl-impersonate
         shell: pwsh
@@ -175,12 +214,17 @@ jobs:
           New-Item -ItemType Directory -Path curl-impersonate -Force
           tar -xzf libcurl-impersonate.tar.gz -C curl-impersonate
 
+      # ninja: msbuild only started on the app's own sources once every other project was built
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
       - name: Configure
         shell: pwsh
         run: |
           $curlDir = "${{ github.workspace }}/curl-impersonate"
           cmake -B build -S . `
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo `
+            -G "Ninja Multi-Config" `
+            -DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo `
             -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
             -DCURL_INCLUDE_DIR="$curlDir/include" `
@@ -189,6 +233,19 @@ jobs:
             -DENABLE_VOICE=OFF `
             -DENABLE_RNNOISE=OFF `
             -DENABLE_FFMPEG=OFF
+
+      - name: Prune vcpkg packages
+        id: vcpkg-prune
+        continue-on-error: true
+        shell: bash
+        run: python .github/prune_vcpkg_archives.py build/vcpkg_installed vcpkg-archives vcpkg-archives-x64-windows-static-md-vs2022-qt6- >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg packages
+        if: steps.vcpkg-prune.outputs.key && steps.vcpkg-prune.outputs.key != steps.vcpkg-restore.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-archives
+          key: ${{ steps.vcpkg-prune.outputs.key }}
 
       - name: Build
         run: cmake --build build --config RelWithDebInfo --parallel
@@ -257,14 +314,15 @@ jobs:
         run: |
           git -C vendor/vcpkg fetch --unshallow
           vendor/vcpkg/bootstrap-vcpkg.bat
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v6
+      - name: Restore vcpkg packages
+        id: vcpkg-restore
+        uses: actions/cache/restore@v6
         with:
-          path: build/vcpkg_installed
-          # Keyed apart from the Qt6 jobs: this one also holds the from-source ffmpeg,
-          # and restoring their cache would rebuild it on every run.
-          key: vcpkg-x64-windows-static-md-ffmpeg-vs2022-${{ hashFiles('vcpkg.json') }}
+          path: vcpkg-archives
+          key: vcpkg-archives-x64-windows-static-md-ffmpeg-vs2022-${{ github.run_id }}
+          restore-keys: vcpkg-archives-x64-windows-static-md-ffmpeg-vs2022-
 
       - name: Install curl-impersonate
         shell: pwsh
@@ -290,6 +348,10 @@ jobs:
             ForEach-Object { Copy-Item $_.FullName openssl-bin -Force }
           if (-not (Test-Path openssl-bin/libssl-1_1-x64.dll)) { throw "OpenSSL 1.1 x64 DLLs not found in archive" }
 
+      # ninja: msbuild only started on the app's own sources once every other project was built
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
       # No prebuilt ffmpeg here: the BtbN DLLs are Windows 10 binaries. Their avcodec
       # imports SetThreadDescription (1607+) and WaitOnAddress (8+), and since the
       # exe links avcodec directly, bundling it stops this artifact from even
@@ -300,13 +362,27 @@ jobs:
         run: |
           $curlDir = "${{ github.workspace }}/curl-impersonate"
           cmake -B build -S . `
-            -DCMAKE_BUILD_TYPE=MinSizeRel `
+            -G "Ninja Multi-Config" `
+            -DCMAKE_CONFIGURATION_TYPES=MinSizeRel `
             -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
             -DCURL_INCLUDE_DIR="$curlDir/include" `
             -DCURL_LIBRARY="$curlDir/lib/libcurl-impersonate_imp.lib" `
             -DBUILD_TESTS=ON `
             -DFFMPEG_FROM_VCPKG=ON
+
+      - name: Prune vcpkg packages
+        id: vcpkg-prune
+        continue-on-error: true
+        shell: bash
+        run: python .github/prune_vcpkg_archives.py build/vcpkg_installed vcpkg-archives vcpkg-archives-x64-windows-static-md-ffmpeg-vs2022- >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg packages
+        if: steps.vcpkg-prune.outputs.key && steps.vcpkg-prune.outputs.key != steps.vcpkg-restore.outputs.cache-matched-key
+        uses: actions/cache/save@v6
+        with:
+          path: vcpkg-archives
+          key: ${{ steps.vcpkg-prune.outputs.key }}
 
       - name: Build
         run: cmake --build build --config MinSizeRel --parallel
@@ -366,30 +442,6 @@ jobs:
           name: acheron-windows-qt5-MinSizeRel
           path: acheron-windows-qt5-MinSizeRel
 
-      # the media tests as this job built them, to be run by hand on a real Windows 7:
-      # the runner is a newer Windows, so passing here says nothing about that one
-      - name: Prepare media tests
-        shell: pwsh
-        run: |
-          $out = "acheron-windows-qt5-media-tests"
-          $app = "acheron-windows-qt5-MinSizeRel"
-          New-Item -ItemType Directory -Path $out -Force
-          foreach ($test in "TestVideoDecode", "TestVideoEncode", "TestVideoSend", "TestVideoSurface", "TestCameraCapture", "TestRtpVideo", "TestOpusEncoder", "TestClips", "TestMediaInput", "TestApng") {
-            Copy-Item "build/MinSizeRel/$test.exe" $out
-            windeployqt --no-translations --no-system-d3d-compiler "$out/$test.exe"
-          }
-          # the DLLs the app ships with, the C++ runtime among them, and the platform
-          # plugin the tests that draw nothing ask for
-          Copy-Item "$app/*.dll" $out -Force
-          Copy-Item "$env:QT_ROOT_DIR/plugins/platforms/qoffscreen.dll" "$out/platforms" -Force
-
-      - name: Upload media tests
-        uses: actions/upload-artifact@v7
-        with:
-          name: acheron-windows-qt5-media-tests
-          path: acheron-windows-qt5-media-tests
-          retention-days: 7
-
   build-linux:
     # not -latest: mlspp builds with -Werror, which fails on ubuntu-26.04's gcc 15
     runs-on: ubuntu-24.04
@@ -408,7 +460,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libcurl4-openssl-dev libsecret-1-dev zlib1g-dev \
+          sudo apt-get install -y ccache libcurl4-openssl-dev libsecret-1-dev zlib1g-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
 
       - name: Install what cameras and screen shares need
@@ -428,12 +480,15 @@ jobs:
         run: |
           git -C vendor/vcpkg fetch --unshallow
           vendor/vcpkg/bootstrap-vcpkg.sh
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
+      - name: Restore vcpkg packages
+        id: vcpkg-restore
+        uses: actions/cache/restore@v4
         with:
-          path: build/vcpkg_installed
-          key: vcpkg-x64-linux-${{ hashFiles('vcpkg.json') }}
+          path: vcpkg-archives
+          key: vcpkg-archives-x64-linux-noble-${{ github.run_id }}
+          restore-keys: vcpkg-archives-x64-linux-noble-
 
       - name: Install curl-impersonate
         run: |
@@ -457,11 +512,51 @@ jobs:
           -DCURL_INCLUDE_DIR=${{ github.workspace }}/curl-impersonate/include
           -DCURL_LIBRARY=${{ github.workspace }}/curl-impersonate/libcurl-impersonate-local.a
           -DBUILD_TESTS=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DENABLE_VIDEO=${{ matrix.video }}
+
+      - name: Prune vcpkg packages
+        id: vcpkg-prune
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/prune_vcpkg_archives.py build/vcpkg_installed vcpkg-archives vcpkg-archives-x64-linux-noble- >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg packages
+        if: steps.vcpkg-prune.outputs.key && steps.vcpkg-prune.outputs.key != steps.vcpkg-restore.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-archives
+          key: ${{ steps.vcpkg-prune.outputs.key }}
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-noble-video-${{ matrix.video }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-noble-video-${{ matrix.video }}-
 
       # every error in one run, not only the first: nothing else compiles this platform's code
       - name: Build
-        run: cmake --build build --parallel $(nproc) -- --keep-going
+        run: |
+          ccache --zero-stats
+          echo "BUILD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          cmake --build build --parallel $(nproc) -- --keep-going
+
+      # what this build didn't use goes, so the saved cache stays the size of one build
+      - name: Trim compiler cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ccache --show-stats
+          ccache --evict-older-than $(( $(date +%s) - BUILD_STARTED + 60 ))s
+
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-noble-video-${{ matrix.video }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
         run: ctest --test-dir build --output-on-failure --timeout 600
@@ -484,7 +579,7 @@ jobs:
           # requirement of the xcb platform plugin since Qt 6.5.
           # No libav*-dev here, unlike build-linux: jammy only has ffmpeg 4.4 and
           # ffmpeg.cmake would reject it, so the prebuilt prefix below is used instead.
-          sudo apt-get install -y libcurl4-openssl-dev libsecret-1-dev zlib1g-dev \
+          sudo apt-get install -y ccache libcurl4-openssl-dev libsecret-1-dev zlib1g-dev \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0 \
             libxcb1-dev libxcb-randr0-dev libxcb-composite0-dev libpipewire-0.3-dev
@@ -500,14 +595,15 @@ jobs:
         run: |
           git -C vendor/vcpkg fetch --unshallow
           vendor/vcpkg/bootstrap-vcpkg.sh
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
+      - name: Restore vcpkg packages
+        id: vcpkg-restore
+        uses: actions/cache/restore@v4
         with:
-          path: build/vcpkg_installed
-          # Keyed separately from build-linux: its cache is built on
-          # ubuntu-24.04 and restoring it here would raise the glibc floor.
-          key: vcpkg-x64-linux-jammy-${{ hashFiles('vcpkg.json') }}
+          path: vcpkg-archives
+          key: vcpkg-archives-x64-linux-jammy-${{ github.run_id }}
+          restore-keys: vcpkg-archives-x64-linux-jammy-
 
       - name: Install curl-impersonate
         run: |
@@ -549,9 +645,49 @@ jobs:
           -DCURL_INCLUDE_DIR=${{ github.workspace }}/curl-impersonate/include
           -DCURL_LIBRARY=${{ github.workspace }}/curl-impersonate/libcurl-impersonate-local.a
           -DBUILD_TESTS=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Prune vcpkg packages
+        id: vcpkg-prune
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/prune_vcpkg_archives.py build/vcpkg_installed vcpkg-archives vcpkg-archives-x64-linux-jammy- >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg packages
+        if: steps.vcpkg-prune.outputs.key && steps.vcpkg-prune.outputs.key != steps.vcpkg-restore.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-archives
+          key: ${{ steps.vcpkg-prune.outputs.key }}
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-jammy-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-linux-jammy-
 
       - name: Build
-        run: cmake --build build --parallel $(nproc)
+        run: |
+          ccache --zero-stats
+          echo "BUILD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          cmake --build build --parallel $(nproc)
+
+      # what this build didn't use goes, so the saved cache stays the size of one build
+      - name: Trim compiler cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ccache --show-stats
+          ccache --evict-older-than $(( $(date +%s) - BUILD_STARTED + 60 ))s
+
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-jammy-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Test
         env:
@@ -607,10 +743,14 @@ jobs:
           # LD_LIBRARY_PATH when resolving DT_NEEDED, and copies what it resolves into
           # AppDir/usr/lib like any other dependency.
           export LD_LIBRARY_PATH="$PWD/ffmpeg/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          # qtkeychain dlopens libsecret, so linuxdeploy never sees it. the system one would
+          # then load against the bundled glib, and a newer distro's libsecret needs symbols
+          # this glib doesn't have (dlopen fails, keychain says "Unknown error")
           # Icon: the .desktop file declares Icon=io.github.ouwou.acheron but no
           # icon is installed by CMake; supply the repo SVG under that name
           ./linuxdeploy-x86_64.AppImage --appdir AppDir \
             --plugin qt \
+            --library /usr/lib/x86_64-linux-gnu/libsecret-1.so.0 \
             --icon-file acheron.svg --icon-filename io.github.ouwou.acheron \
             --output appimage
 
@@ -646,7 +786,7 @@ jobs:
           submodules: recursive
 
       - name: Install dependencies
-        run: brew install curl autoconf automake libtool ffmpeg
+        run: brew install curl autoconf automake libtool ffmpeg ccache
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -659,12 +799,15 @@ jobs:
         run: |
           git -C vendor/vcpkg fetch --unshallow
           vendor/vcpkg/bootstrap-vcpkg.sh
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
 
-      - name: Cache vcpkg packages
-        uses: actions/cache@v4
+      - name: Restore vcpkg packages
+        id: vcpkg-restore
+        uses: actions/cache/restore@v4
         with:
-          path: build/vcpkg_installed
-          key: vcpkg-arm64-osx-${{ hashFiles('vcpkg.json') }}
+          path: vcpkg-archives
+          key: vcpkg-archives-arm64-osx-${{ github.run_id }}
+          restore-keys: vcpkg-archives-arm64-osx-
 
       - name: Install curl-impersonate
         run: |
@@ -673,6 +816,8 @@ jobs:
           mkdir -p curl-impersonate
           tar -xzf libcurl-impersonate.tar.gz -C curl-impersonate
 
+      # -fno-pch-timestamp: clang checks the header times stored in the precompiled header,
+      # and one from the compiler cache was made from an older checkout
       - name: Configure
         run: >
           cmake -B build -S .
@@ -683,9 +828,50 @@ jobs:
           -DCURL_LIBRARY="${{ github.workspace }}/curl-impersonate/libcurl-impersonate.dylib"
           -DCMAKE_EXE_LINKER_FLAGS="-framework SystemConfiguration -framework Security -framework CoreFoundation -liconv -lz -Wl,-rpath,@executable_path/../Frameworks -Wl,-rpath,${{ github.workspace }}/curl-impersonate"
           -DBUILD_TESTS=ON
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_FLAGS="-Xclang -fno-pch-timestamp"
+
+      - name: Prune vcpkg packages
+        id: vcpkg-prune
+        continue-on-error: true
+        shell: bash
+        run: python3 .github/prune_vcpkg_archives.py build/vcpkg_installed vcpkg-archives vcpkg-archives-arm64-osx- >> "$GITHUB_OUTPUT"
+
+      - name: Save vcpkg packages
+        if: steps.vcpkg-prune.outputs.key && steps.vcpkg-prune.outputs.key != steps.vcpkg-restore.outputs.cache-matched-key
+        uses: actions/cache/save@v4
+        with:
+          path: vcpkg-archives
+          key: ${{ steps.vcpkg-prune.outputs.key }}
+
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-osx-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-arm64-osx-
 
       - name: Build
-        run: cmake --build build --parallel $(sysctl -n hw.logicalcpu) -- --keep-going
+        run: |
+          ccache --zero-stats
+          echo "BUILD_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+          cmake --build build --parallel $(sysctl -n hw.logicalcpu) -- --keep-going
+
+      # what this build didn't use goes, so the saved cache stays the size of one build
+      - name: Trim compiler cache
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          ccache --show-stats
+          ccache --evict-older-than $(( $(date +%s) - BUILD_STARTED + 60 ))s
+
+      - name: Save compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-arm64-osx-${{ github.run_id }}-${{ github.run_attempt }}
 
       # no camera can be opened on macOS yet, and the stand-in the camera tests use cant
       # keep thirty pictures a second on the hosted runners, whose timers wake it late

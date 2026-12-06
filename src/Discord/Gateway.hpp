@@ -5,11 +5,15 @@
 
 #include <curl/curl.h>
 
+#include <chrono>
+#include <condition_variable>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
 
+#include "Backoff.hpp"
 #include "Core/ProxyConfig.hpp"
 #include "Enums.hpp"
 #include "IngestThread.hpp"
@@ -50,6 +54,7 @@ public:
                              const QList<QPair<Core::Snowflake, Core::Snowflake>> &threads);
     void sendVoiceStateUpdate(Core::Snowflake guildId, Core::Snowflake channelId, bool selfMute, bool selfDeaf, bool selfVideo);
     void sendCallConnect(Core::Snowflake channelId);
+    void sendPresenceUpdate(const UpdatePresence &presence);
     void sendStreamCreate(const StreamKey &channel, const std::optional<QString> &preferredRegion);
     void sendStreamDelete(const QString &streamKey);
     void sendStreamWatch(const QString &streamKey);
@@ -62,17 +67,19 @@ public:
 
     // Debug: simulate a server RECONNECT opcode
     void debugForceReconnect();
+    void debugForceReidentify();
 
 signals:
     void connected();
     void disconnected(CloseCode code, const QString &reason);
-    void reconnecting(int attempt, int maxAttempts);
+    void reconnecting(int attempt);
 
     // The network loop has exited for good; no reconnection will follow.
     void finished();
 
     void gatewayHello();
     void gatewayReady(const Ready &data);
+    void gatewayResumed();
     void gatewayReadySupplemental(const ReadySupplemental &data);
     void gatewayMessageCreate(const Message &data);
     void gatewayMessageUpdate(const Message &data);
@@ -81,6 +88,8 @@ signals:
     void gatewayChannelCreate(const ChannelCreate &data);
     void gatewayChannelUpdate(const ChannelUpdate &data);
     void gatewayChannelDelete(const ChannelDelete &data);
+    void gatewayChannelPinsUpdate(const ChannelPinsUpdate &data);
+    void gatewayChannelPinsAck(const ChannelPinsAck &data);
     void gatewayThreadCreate(const ChannelCreate &data);
     void gatewayThreadUpdate(const ChannelUpdate &data);
     void gatewayThreadDelete(const ThreadDelete &data);
@@ -142,6 +151,7 @@ private:
     void handleMessageCreate(const Inbound &data);
     void handleMessageUpdate(const Inbound &data);
     void handleMessageDelete(const Inbound &data);
+    void handleMessageDeleteBulk(const Inbound &data);
     void handleTypingStart(const Inbound &data);
     void handleChannelCreate(const Inbound &data);
     void handleChannelUpdate(const Inbound &data);
@@ -196,13 +206,30 @@ private:
     void handlePresencesReplace(const Inbound &data);
     void handleSessionsReplace(const Inbound &data);
     void handleHello(const Inbound &data);
+    void handleInvalidSession(bool resumable);
+    void resumeOrIdentify();
     void identify();
     void resume();
     bool isFatalCloseCode(CloseCode code) const;
+    void succeedBackoff();
+    void forgetSession();
+    [[nodiscard]] QString connectionUrl();
+
+    enum class ConnectionEnd {
+        Stopped,
+        Fatal,
+        Lost,
+        Reconnect,
+    };
 
     void networkLoop();
     void runConnection();
+    ConnectionEnd readUntilClosed();
+    void sendClose(uint16_t code);
+    void stopHeartbeat();
+    bool waitBeforeReconnect();
     void heartbeatLoop();
+    bool stoppedWhileWaiting(std::chrono::milliseconds delay);
     void sendHeartbeat();
     QoSPayload consumeQoSPayload();
 
@@ -233,22 +260,29 @@ private:
     std::atomic<int> heartbeatInterval = 0;
     std::mutex heartbeatMutex;
     std::condition_variable heartbeatCv;
+    std::mutex heartbeatThreadMutex;
     std::thread heartbeatThread;
+    std::atomic<bool> heartbeatStopping{ false };
+    std::atomic<bool> heartbeatRequested{ false };
+    // 0 before the first one
+    std::atomic<qint64> lastHeartbeatAckMs{ 0 };
 
     std::mutex qosMutex;
     std::optional<QoSPayload> currentQoS;
     std::optional<QoSPayload> upcomingQoS;
     std::atomic<bool> sessionEstablished{ false };
 
+    // main thread and network thread
+    std::mutex sessionMutex;
     QString sessionId;
     QString resumeGatewayUrl;
+    Backoff backoff{ 1000, 60000 };
+    std::deque<std::chrono::steady_clock::time_point> identifyTimes;
 
     std::atomic<bool> heartbeatAckReceived{ true };
     std::atomic<bool> shouldReconnect{ false };
-    bool canResume = false;
-    bool isResuming = false;
-    int reconnectAttempts = 0;
-    static constexpr int maxReconnectAttempts = 5;
+    std::atomic<bool> reconnectImmediately{ false };
+    std::atomic<bool> helloReceived{ false };
 };
 
 } // namespace Discord

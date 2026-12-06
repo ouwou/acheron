@@ -1,5 +1,6 @@
 #include "MainWindow.hpp"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QGuiApplication>
@@ -9,6 +10,7 @@
 #include <QSettings>
 #include <QSystemTrayIcon>
 
+#include <algorithm>
 #include <utility>
 
 #include "Chat/ChatModel.hpp"
@@ -17,10 +19,12 @@
 #include "Chat/FrameAnimator.hpp"
 #include "Chat/GifPlayback.hpp"
 #include "Chat/InlineVideoController.hpp"
+#include "Input/MentionSuggestions.hpp"
 #include "Forum/ForumBrowser.hpp"
 #include "Forum/ForumPostModel.hpp"
 #include "Forum/NewPostDialog.hpp"
 #include "ThreadBrowser/ThreadBrowserPopup.hpp"
+#include "PinnedMessages/PinnedMessagesPopup.hpp"
 #include "Core/ForumManager.hpp"
 #include "ChannelList/ChannelTreeModel.hpp"
 #include "ChannelList/ChannelFilterProxyModel.hpp"
@@ -36,6 +40,7 @@
 #include "GuildSettings/MemberModeration.hpp"
 #include "Accounts/AccountsModel.hpp"
 #include "Core/ClientInstance.hpp"
+#include "Discord/ApiError.hpp"
 #include "Core/AccountInfo.hpp"
 #include "Core/Emoji/EmojiManager.hpp"
 #include "Core/UserManager.hpp"
@@ -54,6 +59,7 @@
 #include "Dialogs/ChannelTopicPopup.hpp"
 #include "Dialogs/ReactionsPopup.hpp"
 #include "Dialogs/ConfirmPopup.hpp"
+#include "Dialogs/CustomStatusPopup.hpp"
 #include "Dialogs/UserProfilePopup.hpp"
 #include "StreamPreviewPopup.hpp"
 #ifdef ACHERON_HAVE_VIDEO
@@ -82,6 +88,27 @@ namespace Acheron {
 namespace UI {
 
 namespace {
+
+class UnreadDot : public QWidget
+{
+public:
+    explicit UnreadDot(QWidget *parent) : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFixedSize(7, 7);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(palette().highlight());
+        painter.drawEllipse(rect());
+    }
+};
+
 constexpr int LeftPaneIndex = 0;
 constexpr int CenterPaneIndex = 1;
 constexpr int MemberPaneIndex = 2;
@@ -123,6 +150,16 @@ bool canAddReactionsIn(Core::ClientInstance *instance, Core::Snowflake channelId
     return !guildId.isValid() || hasPermissionIn(instance, channel, channelId, Discord::Permission::ADD_REACTIONS);
 }
 
+// the official client keeps an edited reply from pinging its author when the original reply didn't
+bool isUnpingedReply(const Discord::Message &message)
+{
+    if (!message.type.hasValue() || message.type.get() != Discord::MessageType::REPLY || !message.referencedMessage || !message.referencedMessage->author.hasValue())
+        return false;
+    const Core::Snowflake authorId = message.referencedMessage->author->id.get();
+    const QList<Discord::MentionedUser> mentions = message.mentions.valueOr();
+    return std::none_of(mentions.begin(), mentions.end(), [authorId](const Discord::MentionedUser &user) { return user.id.get() == authorId; });
+}
+
 ReactionsPopup::RemovableReactors removableReactorsIn(Core::ClientInstance *instance, Core::Snowflake channelId, Core::Snowflake guildId)
 {
     const std::optional<Discord::Channel> channel = instance->getChannel(channelId);
@@ -131,6 +168,19 @@ ReactionsPopup::RemovableReactors removableReactorsIn(Core::ClientInstance *inst
 
     const bool canManageMessages = guildId.isValid() && hasPermissionIn(instance, channel, channelId, Discord::Permission::MANAGE_MESSAGES);
     return canManageMessages ? ReactionsPopup::RemovableReactors::Anyone : ReactionsPopup::RemovableReactors::OwnOnly;
+}
+
+bool isPrivateChannel(Core::ClientInstance *instance, Core::Snowflake channelId)
+{
+    return !instance->discord()->getGuildIdForChannel(channelId).isValid();
+}
+
+bool canPinMessagesIn(Core::ClientInstance *instance, Core::Snowflake channelId)
+{
+    const std::optional<Discord::Channel> channel = instance->getChannel(channelId);
+    if (!channel)
+        return false;
+    return isPrivateChannel(instance, channelId) || hasPermissionIn(instance, channel, channelId, Discord::Permission::PIN_MESSAGES);
 }
 
 void showReactionRejection(QWidget *parent, MessageManager::ReactionRejection reason)
@@ -191,6 +241,10 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
     chatModel->setRoleColorResolver(
             [this](Snowflake userId, Snowflake guildId) { return resolveRoleColor(userId, guildId); });
 
+    chatModel->setMentionResolver([this](const Discord::Message &msg, Snowflake guildId) {
+        return currentInstance && currentInstance->chatHighlightsAsMention(msg, guildId);
+    });
+
     chatModel->setChannelNameResolver([this](Snowflake channelId) -> QString {
         if (!currentInstance)
             return QString();
@@ -221,6 +275,7 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
 
     setupUi();
     setupMenu();
+    setupStatusMenu();
     applyCloseToTray();
 
     qApp->installEventFilter(this);
@@ -234,16 +289,7 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
     connect(channelTreeModel, &ChannelTreeModel::totalMentionCountChanged, this,
             &MainWindow::onTotalMentionCountChanged);
 
-    connect(session, &Session::ready, this, [this](const Discord::Ready &ready) {
-        channelTreeModel->populateFromReady(ready);
-        if (channelListMode == ChannelListMode::Tree)
-            channelTree->performDefaultExpansion();
-        applyTreeState();
-        maybeActivatePendingChannel(ready.user->id);
-        refreshTabReadStates();
-        if (channelListMode == ChannelListMode::Classic)
-            applyPendingRailSelection(ready.user->id);
-    });
+    connect(session, &Session::ready, this, &MainWindow::onSessionReady);
 
     connect(accountsModel, &AccountsModel::dataChanged, this,
             [this, session](const QModelIndex &topLeft, const QModelIndex &bottomRight,
@@ -344,6 +390,7 @@ void MainWindow::onChannelSelectionChanged(const QModelIndex &current, const QMo
         return;
 
     messageInput->emojiAutocomplete()->cancel();
+    chatView->inlineEditAutocomplete()->cancel();
 
     ChannelNode *accountNode = channelTreeModel->getAccountNodeFor(node);
     if (!accountNode) {
@@ -371,7 +418,7 @@ void MainWindow::onChannelSelectionChanged(const QModelIndex &current, const QMo
         ChannelNode *gNode = ChannelTreeModel::findGuildNode(node);
         Snowflake gId = gNode ? gNode->id : Snowflake::Invalid;
 
-        setThreadBrowserTarget(Snowflake::Invalid);
+        setChannelToolbarTargets(Snowflake::Invalid, Snowflake::Invalid);
         openForumChannel(selectedInstance, forumNode->id, gId);
         tabBar->updateCurrentTab(makeTabEntry(forumNode, accountNode));
 
@@ -421,8 +468,8 @@ void MainWindow::applyChannelChrome(Core::ClientInstance *instance, Core::Snowfl
     }
     bool isThread = threadParentId.isValid();
 
-    // voice channels cannot hold threads
-    setThreadBrowserTarget(isDm || isVoice ? Snowflake::Invalid : (isThread ? threadParentId : channelId));
+    // voice channels cannot hold threads, and the official header has no pins button for them
+    setChannelToolbarTargets(isDm || isVoice ? Snowflake::Invalid : (isThread ? threadParentId : channelId), isVoice ? Snowflake::Invalid : channelId);
     showChannelTopic(instance, channelId);
 
     if (isDm) {
@@ -442,7 +489,7 @@ void MainWindow::applyChannelChrome(Core::ClientInstance *instance, Core::Snowfl
 
     bool voiceLocked = voiceChatLocked(instance, channelId);
     bool canSend = !voiceLocked && instance->permissions()->hasChannelPermission(userId, permChannel, sendPerm);
-    bool canPin = instance->permissions()->hasChannelPermission(userId, permChannel, Discord::Permission::PIN_MESSAGES);
+    bool canPin = canPinMessagesIn(instance, channelId);
     bool canManage = instance->permissions()->hasChannelPermission(userId, permChannel, Discord::Permission::MANAGE_MESSAGES);
 
     int rateLimit = instance->getChannelRateLimit(channelId);
@@ -505,9 +552,11 @@ void MainWindow::detachInstance(Core::Snowflake accountId)
     disconnect(msgs, nullptr, this, nullptr);
     disconnect(msgs, nullptr, chatView, nullptr);
     disconnect(msgs->reactors(), nullptr, chatView, nullptr);
+    disconnect(msgs->pins(), nullptr, this, nullptr);
     disconnect(currentInstance->discord(), &Discord::Client::typingStart, this, nullptr);
     disconnect(currentInstance->permissions(), nullptr, this, nullptr);
     disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
+    disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
     disconnect(currentInstance->relationships(), nullptr, this, nullptr);
     disconnect(memberListView, nullptr, currentInstance->memberList(), nullptr);
     disconnect(currentInstance->forums(), nullptr, this, nullptr);
@@ -535,9 +584,11 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
         disconnect(msgs, nullptr, this, nullptr);
         disconnect(msgs, nullptr, chatView, nullptr);
         disconnect(msgs->reactors(), nullptr, chatView, nullptr);
+        disconnect(msgs->pins(), nullptr, this, nullptr);
         disconnect(currentInstance->discord(), &Discord::Client::typingStart, this, nullptr);
         disconnect(currentInstance->permissions(), nullptr, this, nullptr);
         disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
+        disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
         disconnect(currentInstance->relationships(), nullptr, this, nullptr);
         disconnect(memberListView, nullptr, currentInstance->memberList(), nullptr);
         disconnect(currentInstance->forums(), nullptr, this, nullptr);
@@ -559,6 +610,9 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
     chatModel->setAccount(currentInstance->accountId());
     messageInput->emojiAutocomplete()->cancel();
     messageInput->emojiAutocomplete()->setImageManager(session->getImageManager(), currentInstance->accountId());
+    memberSearch->setInstance(currentInstance);
+    chatView->inlineEditAutocomplete()->cancel();
+    chatView->inlineEditAutocomplete()->setImageManager(session->getImageManager(), currentInstance->accountId());
 
     forumModel->setAccount(currentInstance->accountId());
     forumModel->setManager(currentInstance->forums());
@@ -584,6 +638,10 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
     connect(msgs, &MessageManager::messageDeleted, chatModel, &ChatModel::handleMessageDeleted);
     connect(msgs, &MessageManager::attachmentUploadProgress, chatModel, &ChatModel::handleUploadProgress);
     connect(msgs, &MessageManager::reactionRejected, this, [this](MessageManager::ReactionRejection reason) { showReactionRejection(this, reason); }, Qt::QueuedConnection);
+    connect(msgs->pins(), &Core::ChannelPins::pinFailed, this, &MainWindow::showPinFailure);
+    connect(msgs->pins(), &Core::ChannelPins::unpinFailed, this, &MainWindow::offerUnpinRetry);
+    connect(msgs->pins(), &Core::ChannelPins::threadReopenFailed, this, &MainWindow::showThreadReopenFailure);
+    connect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, &MainWindow::onPinsReadStateChanged);
     connect(msgs->reactors(), &Core::MessageReactors::reactorsChanged, chatView, &ChatView::refreshReactionTooltip);
     connect(msgs, &MessageManager::reactionsChanged, chatView, &ChatView::refreshReactionTooltip);
     connect(msgs, &MessageManager::messagesReceived, this,
@@ -618,6 +676,10 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
 
                 chatModel->refreshUsersInView(userIds);
                 forumModel->refreshAuthors();
+                if (guildId == chatModel->getActiveGuildId()) {
+                    messageInput->emojiAutocomplete()->refreshResults();
+                    chatView->inlineEditAutocomplete()->refreshResults();
+                }
             });
 
     connect(currentInstance->relationships(), &Core::RelationshipManager::relationshipChanged, this,
@@ -928,6 +990,10 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
                                              .arg(guildName.toHtmlEscaped(), error));
             });
 
+    connect(instance->ownStatus(), &Core::OwnStatus::saveFailed, this, [this](const QString &error) {
+        QMessageBox::warning(this, tr("Failed to save status"), tr("Could not save your status.\nError: %1").arg(error));
+    });
+
     connect(instance, &Core::ClientInstance::channelCreated, this,
             [this, instance](const Discord::ChannelCreate &event) {
                 channelTreeModel->addChannel(event, instance->accountId());
@@ -1047,8 +1113,8 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
             });
 
     connect(instance, &Core::ClientInstance::reconnecting, this,
-            [this](int attempt, int maxAttempts) {
-                connectionBanner->showReconnecting(attempt, maxAttempts);
+            [this](int attempt) {
+                connectionBanner->showReconnecting(attempt);
             });
 
     connect(instance, &Core::ClientInstance::stateChanged, this,
@@ -1384,6 +1450,19 @@ void MainWindow::setupUi()
     threadBrowserButton->setCursor(Qt::PointingHandCursor);
     connect(threadBrowserButton, &QToolButton::clicked, this, &MainWindow::openThreadBrowser);
 
+    pinsButton = new QToolButton(rightSideWidget);
+    pinsButton->setText(tr("Pins"));
+    pinsButton->setIcon(Core::Theme::Icons::icon(Core::Theme::Icons::Name::Pin, Core::Theme::Token::PrimaryText));
+    pinsButton->setIconSize(QSize(16, 16));
+    pinsButton->setToolTip(tr("Pinned messages"));
+    pinsButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    pinsButton->setAutoRaise(true);
+    pinsButton->setCursor(Qt::PointingHandCursor);
+    connect(pinsButton, &QToolButton::clicked, this, &MainWindow::openPinnedMessages);
+    pinsUnreadDot = new UnreadDot(pinsButton);
+    pinsUnreadDot->move(14, 2);
+    pinsUnreadDot->hide();
+
     channelToolbar = new QWidget(rightSideWidget);
     channelToolbar->setObjectName("channelToolbar");
     channelToolbar->setAttribute(Qt::WA_StyledBackground, true);
@@ -1394,6 +1473,7 @@ void MainWindow::setupUi()
     connect(channelTopicLine, &ChannelTopicLine::clicked, this, &MainWindow::openChannelTopicPopup);
     channelToolbarLayout->addWidget(channelTopicLine, 1);
     channelToolbarLayout->addWidget(threadBrowserButton, 0);
+    channelToolbarLayout->addWidget(pinsButton, 0);
     channelToolbar->setStyleSheet(
             "#channelToolbar { border-bottom: 1px solid rgba(128, 128, 128, 0.25); }");
     channelToolbar->hide();
@@ -1401,14 +1481,21 @@ void MainWindow::setupUi()
     chatView = new ChatView(rightSideWidget);
     chatView->setFont(Core::Theme::Manager::instance().font(Core::Theme::FontRole::Message));
     messageInput = new MessageInput(rightSideWidget);
-    messageInput->emojiAutocomplete()->setProvider([this](const QString &query) -> QList<Core::EmojiMatch> {
+    memberSearch = new MemberSearch(this);
+    auto autocompleteProvider = [this](QChar trigger, const QString &query) -> QList<Core::EmojiMatch> {
         if (!currentInstance)
             return {};
         Snowflake channelId = chatModel->getActiveChannelId();
         if (!channelId.isValid())
             return {};
+        if (trigger == '#')
+            return MentionSuggestions::forChannel(currentInstance, channelId, query);
+        if (trigger == '@')
+            return MentionSuggestions::forMention(currentInstance, channelId, query, chatModel->messagesOldestFirst(), *memberSearch);
         return currentInstance->emojis()->search(query, channelId);
-    });
+    };
+    messageInput->emojiAutocomplete()->setProvider(autocompleteProvider);
+    chatView->inlineEditAutocomplete()->setProvider(autocompleteProvider);
     typingIndicator = new TypingIndicator(rightSideWidget);
     slowModeIndicator = new SlowModeIndicator(rightSideWidget);
 
@@ -1683,31 +1770,43 @@ void MainWindow::setupUi()
 
     connect(chatView, &ChatView::pinMessageRequested, this,
             [this](Snowflake channelId, Snowflake messageId) {
+                if (!currentInstance)
+                    return;
+                QString channelName;
+                if (!isPrivateChannel(currentInstance, channelId))
+                    if (const auto channel = currentInstance->getChannel(channelId))
+                        channelName = channel->name.valueOr(QString());
+                PinnedMessagesPopup::confirmPin(this, currentInstance->messages()->pins(), channelId, messageId, channelName);
+            });
+
+    connect(chatView, &ChatView::unpinMessageRequested, this,
+            [this](Snowflake channelId, Snowflake messageId) {
                 if (currentInstance)
-                    currentInstance->discord()->pinMessage(channelId, messageId);
+                    PinnedMessagesPopup::confirmUnpin(this, currentInstance->messages()->pins(), channelId, messageId);
             });
 
     connect(chatView, &ChatView::editMessageRequested, this,
             [this](Snowflake channelId, Snowflake messageId, const QString &content) {
-                if (currentInstance)
-                    currentInstance->discord()->editMessage(channelId, messageId, content);
+                if (!currentInstance)
+                    return;
+                const int row = chatModel->rowForMessage(messageId);
+                const bool unpingedReply = row >= 0 && isUnpingedReply(chatModel->messagesOldestFirst()[row]);
+                currentInstance->discord()->editMessage(channelId, messageId, content, unpingedReply);
             });
 
     connect(chatView, &ChatView::replyToMessageRequested, this,
-            [this](Snowflake channelId, Snowflake messageId) {
-                // Find the message in the model to get author name and content
-                for (int row = 0; row < chatModel->rowCount(); ++row) {
-                    QModelIndex idx = chatModel->index(row, 0);
-                    Snowflake msgId = idx.data(ChatModel::MessageIdRole).toULongLong();
-                    if (msgId == messageId) {
-                        QString authorName = idx.data(ChatModel::UsernameRole).toString();
-                        QString content = idx.data(ChatModel::ContentRole).toString();
-                        messageInput->setReplyTarget(messageId, authorName, content);
-                        return;
-                    }
+            [this](Snowflake, Snowflake messageId) {
+                const int row = chatModel->rowForMessage(messageId);
+                const QModelIndex idx = row >= 0 ? chatModel->index(row, 0) : QModelIndex();
+                const bool ownMessage = idx.isValid() && currentInstance && idx.data(ChatModel::UserIdRole).toULongLong() == currentInstance->accountId();
+                // like the official client: a reply to your own message or started with Shift held doesn't ping, and DMs have no toggle
+                const bool mentionAuthor = !ownMessage && !QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier);
+                const bool showMentionToggle = !ownMessage && chatModel->getActiveGuildId().isValid();
+                if (!idx.isValid()) {
+                    messageInput->setReplyTarget(messageId, tr("Unknown"), QString(), mentionAuthor, showMentionToggle);
+                    return;
                 }
-                // Fallback if message not found in model
-                messageInput->setReplyTarget(messageId, tr("Unknown"), QString());
+                messageInput->setReplyTarget(messageId, idx.data(ChatModel::UsernameRole).toString(), idx.data(ChatModel::ContentRole).toString(), mentionAuthor, showMentionToggle);
             });
 
     connect(chatView, &ChatView::reactionPickerRequested, this, &MainWindow::openReactionPicker);
@@ -1735,7 +1834,30 @@ void MainWindow::setupUi()
             });
 
     connect(chatView, &ChatView::channelMentionClicked, this, &MainWindow::navigateToChannel);
+    connect(chatView, &ChatView::userMentionClicked, this, [this](Snowflake userId) {
+        if (currentInstance)
+            showUserProfile(currentInstance, userId, chatModel->getActiveGuildId());
+    });
+    chatView->setMentionNameResolver([this](MentionKind kind, Snowflake id) -> QString {
+        if (!currentInstance)
+            return {};
+        const Snowflake guildId = chatModel->getActiveGuildId();
+        if (kind == MentionKind::Channel) {
+            auto channel = currentInstance->getChannel(id);
+            return channel && channel->name.hasValue() ? QLatin1Char('#') + channel->name.get() : QString();
+        }
+        if (kind == MentionKind::Role) {
+            for (const auto &role : currentInstance->getRolesForGuild(guildId))
+                if (role.id.get() == id)
+                    return QLatin1Char('@') + role.name.get();
+            return {};
+        }
+        if (!currentInstance->users()->getUser(id))
+            return {};
+        return QLatin1Char('@') + currentInstance->users()->getDisplayName(id, guildId);
+    });
     connect(chatView, &ChatView::messageLinkClicked, this, &MainWindow::jumpToMessageLink);
+    connect(chatView, &ChatView::pinsLinkClicked, this, &MainWindow::openPinnedMessagesOf);
     connect(chatView, &ChatView::atBottomChanged, this, [this](bool atBottom) {
         if (currentInstance)
             currentInstance->readState()->setActiveChannelAtBottom(atBottom);
@@ -2376,7 +2498,7 @@ void MainWindow::activateChannel(const TabEntry &entry)
         switchActiveInstance(instance);
 
     if (entry.isForum) {
-        setThreadBrowserTarget(Snowflake::Invalid);
+        setChannelToolbarTargets(Snowflake::Invalid, Snowflake::Invalid);
         openForumChannel(instance, entry.channelId, entry.guildId);
         if (entry.guildId.isValid())
             recordLastViewedChannel(entry.accountId, entry.guildId, entry.channelId);
@@ -2541,6 +2663,76 @@ void MainWindow::applyTreeState()
         else if (savedCollapsedNodes.contains(key))
             channelTree->collapse(proxyIndex);
     });
+}
+
+void MainWindow::keepLiveTreeState()
+{
+    QStringList expanded, collapsed, collapsedCategories;
+    QSet<QString> presentAccounts;
+    captureTreeState(expanded, collapsed, collapsedCategories, presentAccounts);
+
+    const auto merged = [&presentAccounts](const QSet<QString> &previous, const QStringList &captured) {
+        const QStringList keys = mergeTreeKeys(previous.values(), captured, presentAccounts);
+        return QSet<QString>(keys.begin(), keys.end());
+    };
+
+    if (channelListMode == ChannelListMode::Tree) {
+        savedExpandedNodes = merged(savedExpandedNodes, expanded);
+        savedCollapsedNodes = merged(savedCollapsedNodes, collapsed);
+    }
+    savedCollapsedCategories = merged(savedCollapsedCategories, collapsedCategories);
+    hasSavedTreeState = true;
+}
+
+void MainWindow::onSessionReady(const Discord::Ready &ready)
+{
+    const Snowflake accountId = ready.user->id;
+    const bool repopulating = channelTreeModel->listsGuildsOrPrivateChannels(accountId);
+    if (repopulating) {
+        keepLiveTreeState();
+        // otherwise qt makes a neighbor of the removed row current and that channel opens
+        QSignalBlocker blocker(channelTree->selectionModel());
+        channelTree->selectionModel()->clearSelection();
+        channelTree->selectionModel()->clearCurrentIndex();
+    }
+
+    channelTreeModel->populateFromReady(ready);
+    if (channelListMode == ChannelListMode::Tree)
+        channelTree->performDefaultExpansion();
+    applyTreeState();
+    maybeActivatePendingChannel(accountId);
+    refreshTabReadStates();
+    if (channelListMode == ChannelListMode::Classic)
+        applyPendingRailSelection(accountId);
+
+    if (repopulating)
+        reselectAfterRepopulation(accountId);
+}
+
+void MainWindow::reselectAfterRepopulation(Snowflake accountId)
+{
+    if (channelListMode == ChannelListMode::Classic && railHasSelection && railSelectedAccountId == accountId) {
+        railHasSelection = false;
+        if (railSelectedIsHome)
+            onRailAccountHomeSelected(accountId);
+        else
+            onRailGuildSelected(accountId, railSelectedGuildId);
+        if (!railHasSelection)
+            selectInitialRailItem();
+    }
+
+    if (!currentInstance || currentInstance->accountId() != accountId)
+        return;
+
+    const Snowflake channelId = chatModel->getActiveChannelId();
+    if (!channelId.isValid())
+        return;
+
+    if (channelTreeModel->findChannelTreeNode(channelId, accountId))
+        return;
+    const auto channel = currentInstance->getChannel(channelId);
+    if (channel && channel->isThread())
+        channelTreeModel->showTemporaryThread(*channel, accountId);
 }
 
 void MainWindow::maybeActivatePendingChannel(Core::Snowflake accountId)
@@ -2759,6 +2951,71 @@ void MainWindow::setupMenu()
         if (currentInstance)
             currentInstance->discord()->debugForceReconnect();
     });
+
+    // DEBUG: Ctrl+Shift+Alt+R to drop the session so the next connect gets a fresh READY
+    auto *debugReidentify = new QAction(this);
+    debugReidentify->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::ALT | Qt::Key_R));
+    addAction(debugReidentify);
+    connect(debugReidentify, &QAction::triggered, this, [this]() {
+        if (currentInstance)
+            currentInstance->discord()->debugForceReidentify();
+    });
+}
+
+void MainWindow::setupStatusMenu()
+{
+    QMenu *statusMenu = menuBar()->addMenu(tr("S&tatus"));
+    auto *statusGroup = new QActionGroup(statusMenu);
+    const std::pair<QString, QString> statuses[] = {
+        { QStringLiteral("online"), tr("&Online") },
+        { QStringLiteral("idle"), tr("&Idle") },
+        { QStringLiteral("dnd"), tr("&Do Not Disturb") },
+        { QStringLiteral("invisible"), tr("In&visible") },
+    };
+    for (const auto &[status, label] : statuses) {
+        QAction *action = statusMenu->addAction(label);
+        action->setCheckable(true);
+        action->setData(status);
+        statusGroup->addAction(action);
+    }
+    connect(statusGroup, &QActionGroup::triggered, this, [this](QAction *action) {
+        if (currentInstance)
+            currentInstance->ownStatus()->setStatus(action->data().toString());
+    });
+
+    statusMenu->addSeparator();
+    QAction *customStatusAction = statusMenu->addAction(tr("Set &Custom Status..."));
+    connect(customStatusAction, &QAction::triggered, this, &MainWindow::openCustomStatusPopup);
+
+    connect(statusMenu, &QMenu::aboutToShow, this, [this, statusGroup, customStatusAction]() {
+        const bool loaded = currentInstance && currentInstance->ownStatus()->isLoaded();
+        const QString current = loaded ? currentInstance->ownStatus()->status() : QString();
+        statusGroup->setEnabled(loaded);
+        for (QAction *action : statusGroup->actions())
+            action->setChecked(action->data().toString() == current);
+        customStatusAction->setEnabled(loaded);
+    });
+}
+
+void MainWindow::openCustomStatusPopup()
+{
+    if (!currentInstance || !currentInstance->ownStatus()->isLoaded())
+        return;
+
+    const Proto::CustomStatus custom = currentInstance->ownStatus()->customStatus().value_or(Proto::CustomStatus());
+    const QString emoji = custom.emojiId ? ":" + custom.emojiName + ":" : custom.emojiName;
+
+    auto *popup = new CustomStatusPopup(custom.text, emoji, this);
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    connect(popup, &QDialog::accepted, this, [this, popup, accountId = currentInstance->accountId()]() {
+        ClientInstance *instance = session->client(accountId);
+        if (!instance || !instance->ownStatus()->isLoaded()) {
+            QMessageBox::warning(this, tr("Failed to save status"), tr("This account is not connected."));
+            return;
+        }
+        instance->ownStatus()->setCustomStatus(popup->text(), popup->keepsEmoji());
+    });
+    popup->open();
 }
 
 void MainWindow::openAccountsWindow()
@@ -3020,8 +3277,11 @@ void MainWindow::showUserContextMenu(ClientInstance *instance, Snowflake userId,
 
     QAction *mentionAction = menu.addAction(tr("Mention"));
     mentionAction->setEnabled(instance == currentInstance);
-    connect(mentionAction, &QAction::triggered, this, [this, userId]() {
-        messageInput->insertText(QStringLiteral("<@%1>").arg(quint64(userId)));
+    connect(mentionAction, &QAction::triggered, this, [this, instanceGuard, userId, guildId]() {
+        if (!instanceGuard)
+            return;
+        messageInput->insertMention(QLatin1Char('@') + instanceGuard->users()->getDisplayName(userId, guildId),
+                                    QStringLiteral("<@%1>").arg(quint64(userId)));
     });
 
     QAction *openDmAction = menu.addAction(tr("Open DM"));
@@ -3194,7 +3454,7 @@ bool MainWindow::sendFromChatInput(const QString &text, const QList<Core::Pendin
     Snowflake replyTo = messageInput->replyTargetMessageId();
     if (!chatModel->isAtLatest())
         chatView->jumpToPresent();
-    currentInstance->messages()->sendMessage(channelId, text, replyTo, attachments);
+    currentInstance->messages()->sendMessage(channelId, text, replyTo, messageInput->replyMentionsAuthor(), attachments);
 
     int rateLimit = currentInstance->getChannelRateLimit(channelId);
     Snowflake userId = currentInstance->accountId();
@@ -3247,10 +3507,152 @@ void MainWindow::openChannelTopicPopup()
     popup->open();
 }
 
-void MainWindow::setThreadBrowserTarget(Core::Snowflake channelId)
+void MainWindow::setChannelToolbarTargets(Core::Snowflake threadBrowserChannel, Core::Snowflake pinsChannel)
 {
-    threadBrowserChannelId = channelId;
-    channelToolbar->setVisible(channelId.isValid());
+    threadBrowserChannelId = threadBrowserChannel;
+    pinsChannelId = pinsChannel;
+    threadBrowserButton->setVisible(threadBrowserChannel.isValid());
+    pinsButton->setVisible(pinsChannel.isValid());
+    channelToolbar->setVisible(threadBrowserChannel.isValid() || pinsChannel.isValid());
+    onPinsReadStateChanged(pinsChannel);
+}
+
+void MainWindow::onPinsReadStateChanged(Core::Snowflake channelId)
+{
+    if (channelId != pinsChannelId)
+        return;
+    if (pinnedMessages && pinnedMessages->isVisible())
+        ackPinsIfUnread();
+    pinsUnreadDot->setVisible(currentInstance && pinsChannelId.isValid() && currentInstance->hasUnreadPins(pinsChannelId));
+}
+
+void MainWindow::ackPinsIfUnread()
+{
+    if (currentInstance && currentInstance->hasUnreadPins(pinsChannelId))
+        currentInstance->readState()->ackPins(pinsChannelId);
+}
+
+void MainWindow::openPinnedMessagesOf(Core::Snowflake channelId)
+{
+    if (channelId != chatModel->getActiveChannelId())
+        navigateToChannel(channelId);
+    if (channelId == pinsChannelId)
+        openPinnedMessages();
+}
+
+void MainWindow::openPinnedMessages()
+{
+    if (!currentInstance || !pinsChannelId.isValid())
+        return;
+
+    if (!pinnedMessages) {
+        pinnedMessages = new PinnedMessagesPopup(session->getImageManager(), this);
+        connect(pinnedMessages, &PinnedMessagesPopup::messageActivated, this, &MainWindow::jumpToMessageLink);
+        connect(pinnedMessages, &PinnedMessagesPopup::linkActivated, chatView, &ChatView::openLink);
+    }
+
+    QString name;
+    if (auto ch = currentInstance->getChannel(pinsChannelId); ch && ch->name.hasValue())
+        name = ch->name.get();
+
+    pinnedMessages->configure(currentInstance, pinsChannelId, name, canPinMessagesIn(currentInstance, pinsChannelId));
+    pinnedMessages->show();
+    pinnedMessages->raise();
+    ackPinsIfUnread();
+}
+
+void MainWindow::showPinFailure(Core::Snowflake channelId, int errorCode, const QString &errorMessage)
+{
+    if (!currentInstance)
+        return;
+    const auto channel = currentInstance->getChannel(channelId);
+    const bool isPrivate = isPrivateChannel(currentInstance, channelId);
+
+    const bool hasApiCode = errorCode != 0;
+    QString title = hasApiCode ? tr("The Pin Broke") : tr("Error");
+    QString text = hasApiCode && !errorMessage.isEmpty() ? errorMessage : tr("An error occurred, please try again.");
+    switch (errorCode) {
+    case Discord::ApiError::TooManyPinsInChannel:
+        text = isPrivate ? tr("Discord is unable to pin that message. You may have hit the limit of %1 pins in this channel.").arg(Core::ChannelPins::MaxPerChannel)
+                         : tr("Discord is unable to pin that message. You may have hit the limit of %1 pins in channel #%2.").arg(Core::ChannelPins::MaxPerChannel).arg(channel ? channel->name.valueOr(QString()) : QString());
+        break;
+    case Discord::ApiError::InvalidAccess:
+        title = tr("No Access");
+        text = tr("You do not have permission to pin messages in this channel.");
+        break;
+    case Discord::ApiError::InvalidPinMessageChannel:
+        title = tr("Invalid Channel Type");
+        text = tr("This message cannot be pinned in this channel.");
+        break;
+    case Discord::ApiError::InvalidThreadArchiveState:
+        title = tr("Invalid Thread Archive State");
+        text = tr("This message cannot be pinned in an archived thread.");
+        break;
+    case Discord::ApiError::InvalidActionSystemMessage:
+        title = tr("Invalid Message Type");
+        text = tr("This message is a system message and cannot be pinned.");
+        break;
+    case Discord::ApiError::UnknownMessage:
+        title = tr("Unknown Message");
+        text = tr("The message you are trying to pin does not exist.");
+        break;
+    }
+
+    auto *box = new QMessageBox(QMessageBox::Warning, title, text, QMessageBox::Ok, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+}
+
+void MainWindow::showThreadReopenFailure(Core::Snowflake threadId, Discord::Client::ThreadReopenResult result)
+{
+    if (!currentInstance)
+        return;
+    const auto thread = currentInstance->getChannel(threadId);
+    const bool isPost = thread && thread->parentId.hasValue() && currentInstance->isForumParent(thread->parentId.get());
+
+    using Result = Discord::Client::ThreadReopenResult;
+    QString title = isPost ? tr("Cannot reopen post") : tr("Cannot reopen thread");
+    QString text;
+    switch (result) {
+    case Result::TooManyThreads:
+        text = isPost ? tr("This server has reached the maximum number of active posts. Free up space by archiving a post.")
+                      : tr("This server has reached the maximum number of active threads. Free up space by archiving a thread.");
+        break;
+    case Result::TooManyAnnouncementThreads:
+        title = tr("Cannot reopen thread");
+        text = tr("This server has reached the maximum number of active announcement threads. Free up space by archiving a thread.");
+        break;
+    case Result::RateLimited:
+        text = tr("You are being rate limited.");
+        break;
+    case Result::Forbidden:
+        text = isPost ? tr("This post is archived.") : tr("This thread is archived.");
+        break;
+    case Result::Reopened:
+    case Result::Failed:
+        title = tr("Error");
+        text = tr("An error occurred, please try again.");
+        break;
+    }
+
+    auto *box = new QMessageBox(QMessageBox::Warning, title, text, QMessageBox::Ok, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+}
+
+void MainWindow::offerUnpinRetry(Core::Snowflake channelId, Core::Snowflake messageId)
+{
+    auto *box = new QMessageBox(QMessageBox::Warning, tr("The Pin Is Stuck!"), tr("Discord failed to unpin that message for some reason. Sorry about that."), QMessageBox::Cancel, this);
+    QPushButton *retry = box->addButton(tr("Try Again"), QMessageBox::AcceptRole);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    const QPointer<Core::ChannelPins> pins(currentInstance ? currentInstance->messages()->pins() : nullptr);
+    connect(box, &QMessageBox::buttonClicked, this, [retry, pins, channelId, messageId](QAbstractButton *clicked) {
+        if (clicked == retry && pins)
+            pins->unpin(channelId, messageId);
+    });
+    box->open();
 }
 
 void MainWindow::openThreadBrowser()

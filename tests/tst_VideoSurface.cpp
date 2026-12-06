@@ -335,6 +335,7 @@ private slots:
     void cardSurfaceIsKeptFromTheDecoderWhileItIsDrawn();
     void pictureSurvivesAMoveToAnotherWindow();
     void clickAndDoubleClickAreReported();
+    void aClickThatClearsTheSurfaceDoesNotDeleteTheLayerItLandedOn();
     void geometryIsReported();
     void resizeRedrawsTheLastFrame();
     void messagesDoNotDisturbThePicture();
@@ -342,6 +343,7 @@ private slots:
     void speakingRingIsDrawn();
     void aSurfaceHasItsLayerOnlyWhileItHasAPicture();
     void aSurfaceLongOffTheScreenGivesUpItsLayerAndKeepsItsPicture();
+    void theLayerAfterAClearKeepsDrawingFromTheCard();
     void statisticsAreLeftOffASmallTile();
     // last: a card found not to hand its pictures over isnt asked again in this process
     void pictureFromAnotherCardIsReadBack();
@@ -769,6 +771,22 @@ void TestVideoSurface::clickAndDoubleClickAreReported()
     QCOMPARE(doubleClicks.count(), 2);
 }
 
+void TestVideoSurface::aClickThatClearsTheSurfaceDoesNotDeleteTheLayerItLandedOn()
+{
+    VideoSurface surface;
+    QVERIFY(shown(surface));
+    if (!surface.drawsWithGpu())
+        QSKIP("This surface draws without the graphics card");
+    drawOnce(surface);
+    const QList<QWindow *> layers = layersOf(surface);
+    QCOMPARE(layers.size(), 1);
+
+    // as a tile left from a closed stream does when clicked to watch it again
+    connect(&surface, &VideoSurface::clicked, &surface, &VideoSurface::clear);
+    QTest::mouseClick(layers.first(), Qt::LeftButton, {}, QPoint(100, 60));
+    QTRY_COMPARE(layersOf(surface).size(), 0);
+}
+
 void TestVideoSurface::geometryIsReported()
 {
     VideoSurface surface;
@@ -910,7 +928,7 @@ void TestVideoSurface::aSurfaceHasItsLayerOnlyWhileItHasAPicture()
     QCOMPARE(layersOf(surface).size(), 1);
 
     surface.clear();
-    QCOMPARE(layersOf(surface).size(), 0);
+    QTRY_COMPARE(layersOf(surface).size(), 0);
     image = shot(surface);
     QVERIFY(isNear(image.pixel(image.width() / 2, image.height() / 2), 0, 200, 0));
 
@@ -952,6 +970,33 @@ void TestVideoSurface::aSurfaceLongOffTheScreenGivesUpItsLayerAndKeepsItsPicture
     QVERIFY(isNear(image.pixel(image.width() / 2, image.height() / 2), 255, 0, 0));
     QCOMPARE(layersOf(surface).size(), 1);
     QVERIFY(!surface.drawsFromCard());
+}
+
+void TestVideoSurface::theLayerAfterAClearKeepsDrawingFromTheCard()
+{
+    SKIP_UNLESS_HARDWARE_IS_ASKED_FOR();
+#ifdef CARD_FORMAT
+    VideoSurface surface;
+    QVERIFY(shown(surface));
+    if (!takesCardPictures(surface))
+        QSKIP(CANNOT_DRAW_FROM_CARD);
+    FramePointer frame = solidFrameOnCard(RED_BT709, 1280, 720);
+    if (!frame)
+        QSKIP(NO_DEVICE_TO_DRAW_FROM);
+    present(surface, std::move(frame));
+    QTRY_VERIFY(surface.drawsFromCard());
+
+    surface.clear();
+    QVERIFY(takesCardPictures(surface));
+    QTRY_COMPARE(layersOf(surface).size(), 1);
+    QVERIFY(surface.sink()->acceptsHardwareFrames(CARD_FORMAT));
+
+    present(surface, solidFrameOnCard(RED_BT709, 1280, 720));
+    QTRY_VERIFY(surface.drawsFromCard());
+    QVERIFY(isNear(shot(surface).pixel(10, 10), 255, 0, 0));
+#else
+    QSKIP("No card pictures here");
+#endif
 }
 
 void TestVideoSurface::statisticsAreLeftOffASmallTile()

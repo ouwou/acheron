@@ -16,6 +16,7 @@ class QSqlDatabase;
 #include "Gifs/FavoriteGifs.hpp"
 #include "MessageManager.hpp"
 #include "MemberListManager.hpp"
+#include "Presence/OwnStatus.hpp"
 #include "Presence/PresenceManager.hpp"
 #include "RelationshipManager.hpp"
 #include "RoleHierarchy.hpp"
@@ -64,6 +65,7 @@ public:
     [[nodiscard]] MemberListManager *memberList() const;
     [[nodiscard]] RelationshipManager *relationships() const;
     [[nodiscard]] PresenceManager *presences() const;
+    [[nodiscard]] OwnStatus *ownStatus() const;
     [[nodiscard]] EmojiManager *emojis() const;
     [[nodiscard]] FavoriteGifs *favoriteGifs() const;
     [[nodiscard]] CallStore *calls() const;
@@ -91,6 +93,10 @@ public:
     [[nodiscard]] int getChannelRateLimit(Snowflake channelId);
 
     [[nodiscard]] bool isThreadJoined(Snowflake threadId) const;
+    [[nodiscard]] bool hasUnreadPins(Snowflake channelId);
+    [[nodiscard]] bool isForumParent(Snowflake parentId);
+    [[nodiscard]] QList<Discord::Channel> joinedActiveThreads(Snowflake guildId) const;
+    [[nodiscard]] bool chatHighlightsAsMention(const Discord::Message &msg, Snowflake guildId) const;
 
     // sends CALL_CONNECT once per private channel, as the official client does
     void noteChannelSelected(Snowflake channelId);
@@ -121,7 +127,7 @@ public:
 
 signals:
     void stateChanged(ConnectionState state);
-    void reconnecting(int attempt, int maxAttempts);
+    void reconnecting(int attempt);
     void detailsUpdated(const AccountInfo &info);
 
     void ready(const Discord::Ready &ready);
@@ -142,6 +148,7 @@ signals:
     void membersUpdated(Snowflake guildId, const QList<Snowflake> &userIds);
     void memberRemoved(Snowflake guildId, Snowflake userId);
     void readStateChanged(Snowflake channelId);
+    void pinsReadStateChanged(Snowflake channelId);
     void forumBadgeChanged(Snowflake forumId);
     void forumJoinedPostsChanged(Snowflake forumId);
     void guildSettingsChanged(Snowflake guildId);
@@ -178,6 +185,7 @@ private slots:
     void onMessageCreated(const Discord::Message &msg);
     void handleAckRequest(Snowflake channelId, Snowflake messageId);
     void handleBulkAckRequest(const QList<QPair<Snowflake, Snowflake>> &pairs);
+    void handlePinsAckRequest(Snowflake channelId);
     void onVoiceConnected();
     void onVoiceDisconnected();
     void onSelfAudioToggled();
@@ -189,19 +197,25 @@ private slots:
     bool isMessageMentioningMe(const Discord::Message &msg) const;
 
 private:
+    [[nodiscard]] std::optional<Discord::CustomStatusEmoji> customStatusEmoji(Snowflake emojiId) const;
+    enum class SuppressSettings {
+        Honour,
+        Ignore,
+    };
+    bool mentionsAccount(const Discord::Message &msg, Snowflake guildId, SuppressSettings suppress) const;
     bool runInCacheTransaction(const char *what, const std::function<void(QSqlDatabase &)> &op);
     QList<Markdown::ChannelLinkPart> channelLinkParts(const Markdown::ChannelLinkRef &ref);
 
     void saveGuild(const Discord::GatewayGuild &guild, const QList<Discord::Member> *members, Snowflake myId, QSqlDatabase &db);
     void initGuildReadState(const Discord::GatewayGuild &guild);
 
-    [[nodiscard]] bool isForumParent(Snowflake parentId);
     void registerThreadReadState(const Discord::Channel &thread, Snowflake guildId);
     void cacheThread(const Discord::Channel &thread, Snowflake guildId);
     void ingestThread(const Discord::Channel &thread, Snowflake guildId);
     void fetchThreadListAttempt(Snowflake channelId, bool archived, int offset, int attempt, const ThreadListPageCallback &callback);
     [[nodiscard]] QList<Snowflake> markableChannelIds(Snowflake guildId, Snowflake categoryId);
     void sendNextBulkAckBatch();
+    void sendPinsAck(Snowflake channelId, int attempt);
 
     AccountInfo account;
 
@@ -215,6 +229,7 @@ private:
     RelationshipManager *relationshipManager;
     PresenceManager *presenceManager;
     EmojiManager *emojiManager;
+    OwnStatus *ownStatusManager;
     FavoriteGifs *favoriteGifManager;
     CallStore *callStore;
     StreamManager *streamManager;

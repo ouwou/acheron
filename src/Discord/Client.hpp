@@ -23,6 +23,8 @@
 #include "Gateway.hpp"
 #include "GuildRequests.hpp"
 #include "HttpClient.hpp"
+#include "MessageQueue.hpp"
+#include "SettingsPatch.hpp"
 #include "ClientIdentity.hpp"
 
 using Acheron::Core::Snowflake;
@@ -112,17 +114,39 @@ public:
     using ThreadListCallback = std::function<void(const Core::Result<ThreadListResult> &)>;
     void searchThreads(Snowflake channelId, bool archived, int offset, ThreadListCallback callback);
 
+    struct MessagePinsPage
+    {
+        QList<MessagePin> newestFirst;
+        bool hasMore = false;
+    };
+    using MessagePinsCallback = std::function<void(const Core::Result<MessagePinsPage> &)>;
+    void fetchMessagePins(Snowflake channelId, int limit, std::optional<QDateTime> pinnedBefore, MessagePinsCallback callback);
+
     using RefreshedUrlsCallback = std::function<void(const Core::Result<QHash<QUrl, QUrl>> &)>;
     void refreshAttachmentUrls(const QList<QUrl> &urls, RefreshedUrlsCallback callback);
 
     void sendMessage(Snowflake channelId, const QString &content, const QString &nonce,
-                     Snowflake replyToMessageId = Snowflake::Invalid,
+                     Snowflake replyToMessageId = Snowflake::Invalid, bool mentionRepliedUser = true,
                      const QList<Core::PendingAttachment> &attachments = {});
     bool cancelMessageSend(const QString &nonce);
-    void editMessage(Snowflake channelId, Snowflake messageId, const QString &content);
+    void editMessage(Snowflake channelId, Snowflake messageId, const QString &content, bool keepReplyUnpinged = false);
     void deleteMessage(Snowflake channelId, Snowflake messageId);
-    void pinMessage(Snowflake channelId, Snowflake messageId);
-    void unpinMessage(Snowflake channelId, Snowflake messageId);
+    using PinCallback = std::function<void(const Core::Result<void> &)>;
+    void pinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback);
+    void unpinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback);
+
+    enum class ThreadReopenResult {
+        Reopened,
+        TooManyThreads,
+        TooManyAnnouncementThreads,
+        RateLimited,
+        Forbidden,
+        Failed,
+    };
+    using ThreadReopenCallback = std::function<void(ThreadReopenResult)>;
+    void reopenThread(Snowflake threadId, ThreadReopenCallback callback);
+
+    void ackPins(Snowflake channelId, PinCallback callback);
 
     enum class ReactionLocation {
         HoverBar,
@@ -175,13 +199,14 @@ public:
     void leaveGuild(Snowflake guildId);
 
     void debugForceReconnect();
+    void debugForceReidentify();
 
     void subscribeToGuildChannel(Snowflake guildId, Snowflake channelId,
                                  const QList<QPair<int, int>> &ranges);
     void ensureSubscriptionByChannel(Snowflake channelId);
     void requestForumUnreads(Snowflake forumId, const QList<QPair<Snowflake, Snowflake>> &threads);
     void requestGuildMembers(Snowflake guildId, const QList<Snowflake> &userIds, bool presences = true);
-    void queryGuildMembers(Snowflake guildId, const QString &query, int limit);
+    void queryGuildMembers(Snowflake guildId, const QString &query, int limit, bool presences = false);
 
     [[nodiscard]] Snowflake getGuildIdForChannel(Snowflake channelId) const;
     void registerChannelGuild(Snowflake channelId, Snowflake guildId);
@@ -206,6 +231,10 @@ public:
                                FrecencyPatchCallback callback);
 
     [[nodiscard]] const Proto::PreloadedUserSettings &getSettings() const;
+
+    // partialProto holds whole top-level fields, anything missing inside one is reset
+    void patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback);
+    void sendPresenceUpdate(const UpdatePresence &presence);
     [[nodiscard]] const User &getMe() const;
     [[nodiscard]] bool isPremium() const;
 
@@ -287,6 +316,8 @@ signals:
     void channelCreated(const ChannelCreate &event);
     void channelUpdated(const ChannelUpdate &event);
     void channelDeleted(const ChannelDelete &event);
+    void channelPinsUpdated(const ChannelPinsUpdate &event);
+    void channelPinsAcked(const ChannelPinsAck &event);
     void threadCreated(const ChannelCreate &event);
     void threadUpdated(const ChannelUpdate &event);
     void threadDeleted(const ThreadDelete &event);
@@ -345,7 +376,8 @@ signals:
     void guildLeaveFailed(Core::Snowflake guildId, const QString &error);
     void attachmentUploadProgress(const QString &nonce, int fileIndex, qint64 sent, qint64 total);
 
-    void reconnecting(int attempt, int maxAttempts);
+    void reconnecting(int attempt);
+    void resumed();
     void errorOccurred(const QString &errorStr);
     void authenticationFailed();
     void heartbeatSessionChanged(const HeartbeatSession &session);
@@ -363,6 +395,8 @@ private slots:
     void onGatewayChannelCreate(const ChannelCreate &event);
     void onGatewayChannelUpdate(const ChannelUpdate &event);
     void onGatewayChannelDelete(const ChannelDelete &event);
+    void onGatewayChannelPinsUpdate(const ChannelPinsUpdate &event);
+    void onGatewayChannelPinsAck(const ChannelPinsAck &event);
     void onGatewayThreadCreate(const ChannelCreate &event);
     void onGatewayThreadUpdate(const ChannelUpdate &event);
     void onGatewayThreadDelete(const ThreadDelete &event);
@@ -378,6 +412,7 @@ private slots:
 private:
     void fetchMessages(Snowflake channelId, QUrlQuery query, int limit, MessagesCallback callback);
     void indexGuildMappings(const GatewayGuild &guild);
+    void replaceSettings(Proto::PreloadedUserSettings updated);
     void applyDiscordLocale();
     void updateActiveState();
     void syncHeartbeatSession();
@@ -422,6 +457,7 @@ private:
 
     ClientIdentity identity;
     HttpClient *httpClient;
+    MessageQueue *messageQueue;
     Gateway *gateway;
 
     QHash<Snowflake, Snowflake> channelToGuild; // todo prob move this somewhere or just a cache

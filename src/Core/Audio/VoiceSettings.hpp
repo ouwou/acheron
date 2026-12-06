@@ -33,6 +33,7 @@ struct VoiceSettings
     int opusMaxBandwidth = OPUS_BANDWIDTH_FULLBAND;
     int opusFrameDuration = OPUS_FRAMESIZE_ARG;
     int opusLsbDepth = 16;
+    bool joinLeaveSounds = true;
 
     [[nodiscard]] static VoiceSettings load();
     void saveAndApply() const;
