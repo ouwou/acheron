@@ -53,7 +53,7 @@ void DaveSession::reinit()
             transientKey);
 
     daveDecryptors.clear();
-    pendingTransitionReady = false;
+    readyTransitions.clear();
 
     daveEncryptor = discord::dave::CreateEncryptor();
     if (localSsrc != 0)
@@ -115,11 +115,11 @@ void DaveSession::onAnnounceCommitTransition(const QByteArray &payload)
 
     if (auto *roster = std::get_if<discord::dave::RosterMap>(&result)) {
         qCInfo(LogDave) << "ProcessCommit succeeded, roster size =" << roster->size();
-        pendingTransitionReady = true;
+        readyTransitions.insert(transitionId);
         pendingTransitionBringsKeys = pendingTransitionBringsKeys || bringsNewKeys(*roster);
         emit sendReadyForTransition(transitionId);
         if (transitionId == 0)
-            completeTransition();
+            completeTransition(transitionId);
     } else if (std::holds_alternative<discord::dave::failed_t>(result)) {
         qCWarning(LogDave) << "ProcessCommit failed (hard reject)";
         emit sendInvalidCommitWelcome(transitionId);
@@ -146,11 +146,11 @@ void DaveSession::onWelcome(const QByteArray &payload)
 
     if (roster) {
         qCInfo(LogDave) << "ProcessWelcome succeeded, roster size =" << roster->size();
-        pendingTransitionReady = true;
+        readyTransitions.insert(transitionId);
         pendingTransitionBringsKeys = true;
         emit sendReadyForTransition(transitionId);
         if (transitionId == 0)
-            completeTransition();
+            completeTransition(transitionId);
     } else {
         qCWarning(LogDave) << "ProcessWelcome failed";
         emit sendInvalidCommitWelcome(transitionId);
@@ -184,23 +184,25 @@ void DaveSession::onExecuteTransition(int transitionId)
         }
     }
 
-    if (!pendingTransitionReady) {
+    if (readyTransitions.empty()) {
         qCWarning(LogDave) << "Execute transition" << transitionId
                            << "but no pending commit/welcome, reinitializing DAVE session";
         reinit();
         return;
     }
 
-    completeTransition();
+    completeTransition(transitionId);
 }
 
-void DaveSession::completeTransition()
+void DaveSession::completeTransition(int transitionId)
 {
-    if (!pendingTransitionReady) {
+    if (readyTransitions.empty()) {
         qCWarning(LogDave) << "completeTransition but no pending commit/welcome!";
         return;
     }
-    pendingTransitionReady = false;
+    // this one and any before it are done; a later one that's already processed stays ready for its own
+    // execute. The keys below are the MLS group's current ones, so they're already that later one's
+    readyTransitions.erase(readyTransitions.begin(), readyTransitions.upper_bound(transitionId));
 
     auto selfRatchet = mlsSession->GetKeyRatchet(std::to_string(userId));
     if (selfRatchet) {

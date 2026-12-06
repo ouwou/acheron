@@ -80,7 +80,7 @@ signals:
 
 private:
     void reinit();
-    void completeTransition();
+    void completeTransition(int transitionId);
     discord::dave::IDecryptor *decryptorFor(quint32 ssrc);
 
     std::unique_ptr<discord::dave::mls::ISession> mlsSession;
@@ -98,7 +98,9 @@ private:
     int pendingTransitionId = -1;
     bool daveEnabled = false;
     bool daveDowngraded = false;
-    bool pendingTransitionReady = false;
+    // transitions whose commit or welcome is processed, until executed: two can be in flight at once
+    // (people joining close together), and executing the first mustn't lose the second
+    std::set<int> readyTransitions;
     bool pendingTransitionBringsKeys = false;
 
     const QHash<quint32, uint64_t> &ssrcMap;
