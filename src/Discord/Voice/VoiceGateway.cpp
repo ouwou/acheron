@@ -16,15 +16,20 @@ namespace Voice {
 
 namespace {
 
-// transition ids and protocol versions are 16 bit
-std::optional<int> daveProtocolField(const QJsonValue &value)
+std::optional<double> wholeNumberUpTo(const QJsonValue &value, double max)
 {
     if (!value.isDouble())
         return std::nullopt;
     const double number = value.toDouble();
-    if (number < 0 || number > 65535 || number != std::floor(number))
+    if (number < 0 || number > max || number != std::floor(number))
         return std::nullopt;
-    return static_cast<int>(number);
+    return number;
+}
+
+std::optional<int> uint16Field(const QJsonValue &value)
+{
+    const std::optional<double> number = wholeNumberUpTo(value, 65535);
+    return number ? std::optional<int>(static_cast<int>(*number)) : std::nullopt;
 }
 
 int abortOnceStopped(void *gateway, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
@@ -268,7 +273,7 @@ void VoiceGateway::handleReady(const QJsonObject &data)
 
 void VoiceGateway::handleSessionDescription(const QJsonObject &data)
 {
-    if (!daveProtocolField(data["dave_protocol_version"])) {
+    if (!uint16Field(data["dave_protocol_version"])) {
         emit daveMessageInvalid(QStringLiteral("op 4 dave_protocol_version"));
         return;
     }
@@ -334,8 +339,8 @@ void VoiceGateway::handleClientsConnected(const QJsonObject &data)
 
 void VoiceGateway::handleDavePrepareTransition(const QJsonObject &data)
 {
-    const std::optional<int> transitionId = daveProtocolField(data["transition_id"]);
-    const std::optional<int> protocolVersion = daveProtocolField(data["protocol_version"]);
+    const std::optional<int> transitionId = uint16Field(data["transition_id"]);
+    const std::optional<int> protocolVersion = uint16Field(data["protocol_version"]);
     if (!transitionId || !protocolVersion) {
         emit daveMessageInvalid(QStringLiteral("op 21"));
         return;
@@ -345,7 +350,7 @@ void VoiceGateway::handleDavePrepareTransition(const QJsonObject &data)
 
 void VoiceGateway::handleDaveExecuteTransition(const QJsonObject &data)
 {
-    const std::optional<int> transitionId = daveProtocolField(data["transition_id"]);
+    const std::optional<int> transitionId = uint16Field(data["transition_id"]);
     if (!transitionId) {
         emit daveMessageInvalid(QStringLiteral("op 22"));
         return;
@@ -355,15 +360,14 @@ void VoiceGateway::handleDaveExecuteTransition(const QJsonObject &data)
 
 void VoiceGateway::handleDavePrepareEpoch(const QJsonObject &data)
 {
-    // javascript's safe integers
-    constexpr double MAX_EPOCH = 9007199254740991.0;
-    const QJsonValue epoch = data["epoch"];
-    const std::optional<int> protocolVersion = daveProtocolField(data["protocol_version"]);
-    if (!epoch.isDouble() || epoch.toDouble() < 0 || epoch.toDouble() > MAX_EPOCH || epoch.toDouble() != std::floor(epoch.toDouble()) || !protocolVersion) {
+    constexpr double JAVASCRIPT_MAX_SAFE_INTEGER = 9007199254740991.0;
+    const std::optional<double> epoch = wholeNumberUpTo(data["epoch"], JAVASCRIPT_MAX_SAFE_INTEGER);
+    const std::optional<int> protocolVersion = uint16Field(data["protocol_version"]);
+    if (!epoch || !protocolVersion) {
         emit daveMessageInvalid(QStringLiteral("op 24"));
         return;
     }
-    emit daveEpochPrepare(*protocolVersion, static_cast<quint64>(epoch.toDouble()));
+    emit daveEpochPrepare(*protocolVersion, static_cast<quint64>(*epoch));
 }
 
 void VoiceGateway::identify()

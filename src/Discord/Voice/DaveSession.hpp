@@ -37,7 +37,6 @@ public:
                 const QHash<quint32, uint64_t> &ssrcMap, QObject *parent = nullptr);
     ~DaveSession() override;
 
-    // the session description's dave_protocol_version
     void init(uint16_t protocolVersion);
 
     void onExternalSenderPackage(const QByteArray &package);

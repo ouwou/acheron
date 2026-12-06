@@ -239,9 +239,7 @@ void VoiceClient::VideoReceivePath::onVideoState(const RemoteVideoState &remote)
             state.remoteVideos.emplace(layer.ssrc, std::move(video));
             state.rtxToPrimary.insert(layer.rtxSsrc, layer.ssrc);
 
-            client.ssrcToUserIdMap.insert(layer.ssrc, userId);
-            if (client.daveSession)
-                client.daveSession->onSsrcAssigned(layer.ssrc);
+            client.assignSsrc(layer.ssrc, userId);
         }
         if (!layers.isEmpty())
             state.remoteLayers.insert(userId, layers);

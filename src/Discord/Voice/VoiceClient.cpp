@@ -162,7 +162,7 @@ void VoiceClient::stop()
     selectedMode.clear();
     sessionKey.clear();
 
-    connectedUserIds.clear();
+    othersOnServer.clear();
     ssrcToUserIdMap.clear();
     everConnected = false;
     rejoining = false;
@@ -227,7 +227,7 @@ void VoiceClient::rejoinAfterDaveFailure(VoiceCloseCode code)
         if (!rejoining)
             return;
         cleanupTransport();
-        connectedUserIds.clear();
+        othersOnServer.clear();
         ssrcToUserIdMap.clear();
         setState(State::Connecting);
     }, Qt::QueuedConnection);
@@ -742,21 +742,27 @@ void VoiceClient::requestVerificationCode(Core::Snowflake targetUserId,
 // as the official client, the server says who joined before anything else about them
 bool VoiceClient::dropsMediaEventFrom(Core::Snowflake userId, const char *event) const
 {
-    if (!userId.isValid() || userId == params.userId || connectedUserIds.contains(userId) || params.stage)
+    if (!userId.isValid() || userId == params.userId || othersOnServer.contains(userId) || params.stage)
         return false;
     qCWarning(LogVoice) << "Dropping" << event << "for user" << userId << "before CLIENTS_CONNECT";
     return true;
 }
 
+void VoiceClient::assignSsrc(quint32 ssrc, Core::Snowflake userId)
+{
+    if (ssrc == 0 || !userId.isValid())
+        return;
+    ssrcToUserIdMap.insert(ssrc, userId);
+    if (daveSession)
+        daveSession->onSsrcAssigned(ssrc);
+}
+
 void VoiceClient::onSpeaking(const SpeakingData &data)
 {
-    if (dropsMediaEventFrom(data.userId.hasValue() ? data.userId.get() : Core::Snowflake(), "SPEAKING"))
+    const Core::Snowflake userId = data.userId.valueOr(Core::Snowflake());
+    if (dropsMediaEventFrom(userId, "SPEAKING"))
         return;
-    if (data.userId.hasValue() && data.userId->isValid() && data.ssrc.get() != 0) {
-        ssrcToUserIdMap.insert(data.ssrc, data.userId.get());
-        if (daveSession)
-            daveSession->onSsrcAssigned(data.ssrc);
-    }
+    assignSsrc(data.ssrc, userId);
     emit speakingReceived(data);
 }
 
@@ -766,7 +772,7 @@ void VoiceClient::onClientsConnect(const QStringList &userIds)
         const Core::Snowflake userId(id.toULongLong());
         if (userId == params.userId)
             continue;
-        connectedUserIds.insert(userId);
+        othersOnServer.insert(userId);
         if (daveSession)
             daveSession->addUser(userId);
         emit clientReachedServer(userId);
@@ -777,11 +783,7 @@ void VoiceClient::onVideoState(const RemoteVideoState &remote)
 {
     if (dropsMediaEventFrom(remote.userId.get(), "VIDEO"))
         return;
-    if (remote.userId.hasValue() && remote.userId->isValid() && remote.audioSsrc.get() != 0) {
-        ssrcToUserIdMap.insert(remote.audioSsrc, remote.userId.get());
-        if (daveSession)
-            daveSession->onSsrcAssigned(remote.audioSsrc);
-    }
+    assignSsrc(remote.audioSsrc, remote.userId.get());
     if (receivedVideo)
         receivedVideo->onVideoState(remote);
     emit videoStateReceived(remote);
@@ -789,7 +791,7 @@ void VoiceClient::onVideoState(const RemoteVideoState &remote)
 
 void VoiceClient::onClientDisconnect(Core::Snowflake uid)
 {
-    connectedUserIds.remove(uid);
+    othersOnServer.remove(uid);
 
     if (daveSession)
         daveSession->removeUser(uid);
@@ -876,7 +878,7 @@ void VoiceClient::ensureDaveSession(uint16_t protocolVersion)
     if (sentVideo)
         sentVideo->registerWithDave();
 
-    for (const Core::Snowflake userId : std::as_const(connectedUserIds))
+    for (const Core::Snowflake userId : std::as_const(othersOnServer))
         daveSession->addUser(userId);
 
     // binary

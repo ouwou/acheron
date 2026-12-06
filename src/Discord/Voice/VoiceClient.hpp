@@ -203,6 +203,7 @@ private:
     };
     bool allowsDaveProtocolVersion(DaveVersionAnnouncement announcement, int protocolVersion);
     [[nodiscard]] bool dropsMediaEventFrom(Core::Snowflake userId, const char *event) const;
+    void assignSsrc(quint32 ssrc, Core::Snowflake userId);
 
     void onPacket(PacketPool::Handle packet);
     void receiveRtcp(PacketPool::Handle packet);
@@ -256,8 +257,7 @@ private:
     Backoff daveFailureBackoff{ 1000, 10000 };
     bool rejoining = false;
     bool everConnected = false;
-    // who the server said is here, ourselves aside
-    QSet<Core::Snowflake> connectedUserIds;
+    QSet<Core::Snowflake> othersOnServer;
     QHash<quint32, uint64_t> ssrcToUserIdMap;
 
     std::unique_ptr<VideoReceivePath> receivedVideo;
