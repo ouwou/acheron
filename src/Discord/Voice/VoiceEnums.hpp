@@ -66,6 +66,11 @@ enum class VoiceCloseCode {
     BAD_REQUEST = 4020,
     RATE_LIMITED = 4021, // dont reconnect
     DISCONNECTED_ALL = 4022, // dont reconnect
+
+    // the client's own, closing to join again
+    REPEATED_MLS_INVALID_MESSAGES = 4803,
+    DAVE_DOWNGRADE_REFUSED = 4804,
+    DAVE_INVALID_MESSAGE = 4805,
 };
 
 inline QDebug operator<<(QDebug dbg, VoiceCloseCode code)

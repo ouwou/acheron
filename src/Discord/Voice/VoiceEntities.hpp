@@ -376,6 +376,8 @@ struct ConnectionParams
     QList<Codec> videoCodecs;
     bool sendsAudio = true;
     bool streamContext = false;
+    // the only calls that may start without end-to-end encryption
+    bool stage = false;
 };
 
 struct VoiceResumeData : Core::JsonUtils::JsonObject

@@ -17,6 +17,7 @@
 
 #include "Core/ProxyConfig.hpp"
 #include "Core/Snowflake.hpp"
+#include "Discord/Backoff.hpp"
 #include "PacketBuffer.hpp"
 #include "Rtcp.hpp"
 #include "RtpPacket.hpp"
@@ -108,8 +109,6 @@ public:
     [[nodiscard]] const QString &encryptionMode() const { return selectedMode; }
     [[nodiscard]] const QByteArray &secretKey() const { return sessionKey; }
 
-    void seedConnectedUsers(const QList<Core::Snowflake> &userIds);
-
     void sendAudio(const QByteArray &opusData);
 
     void setSpeaking(bool speaking);
@@ -195,6 +194,15 @@ private:
     void sendSilence();
     void cleanupTransport();
     void ensureDaveSession(uint16_t protocolVersion);
+    void onDaveBinaryMessage(int opcode, const QByteArray &payload);
+    void rejoinAfterDaveFailure(VoiceCloseCode code);
+    enum class DaveVersionAnnouncement {
+        Init,
+        Transition,
+        Epoch,
+    };
+    bool allowsDaveProtocolVersion(DaveVersionAnnouncement announcement, int protocolVersion);
+    [[nodiscard]] bool dropsMediaEventFrom(Core::Snowflake userId, const char *event) const;
 
     void onPacket(PacketPool::Handle packet);
     void receiveRtcp(PacketPool::Handle packet);
@@ -245,7 +253,11 @@ private:
     bool soundshareAnnounced = false;
 
     std::unique_ptr<DaveSession> daveSession;
-    std::set<std::string> connectedUserIds;
+    Backoff daveFailureBackoff{ 1000, 10000 };
+    bool rejoining = false;
+    bool everConnected = false;
+    // who the server said is here, ourselves aside
+    QSet<Core::Snowflake> connectedUserIds;
     QHash<quint32, uint64_t> ssrcToUserIdMap;
 
     std::unique_ptr<VideoReceivePath> receivedVideo;

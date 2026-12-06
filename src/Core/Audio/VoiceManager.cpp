@@ -542,6 +542,7 @@ void VoiceManager::connectToVoiceServer(const QString &endpoint, const QString &
     params.userId = accountId;
     params.sessionId = voiceSessionId;
     params.proxy = proxy;
+    params.stage = channelKind(channelId).stage;
 #ifdef ACHERON_HAVE_VIDEO
     // without it the server forwards no one's video
     params.video = true;
@@ -564,13 +565,6 @@ void VoiceManager::connectToVoiceServer(const QString &endpoint, const QString &
     connect(voiceConnection->networkThread(), &QThread::started, this, [] { CoInitializeEx(nullptr, COINIT_MULTITHREADED); }, Qt::DirectConnection);
     connect(voiceConnection->networkThread(), &QThread::finished, this, [] { CoUninitialize(); }, Qt::DirectConnection);
 #endif
-
-    QList<Snowflake> channelUsers;
-    for (auto it = knownVoiceStates.constBegin(); it != knownVoiceStates.constEnd(); ++it) {
-        if (it->channel() == channelId)
-            channelUsers.append(it.key());
-    }
-    voiceClient->seedConnectedUsers(channelUsers);
 
     cachedInputDevices = backend()->availableInputDevices();
     cachedOutputDevices = backend()->availableOutputDevices();

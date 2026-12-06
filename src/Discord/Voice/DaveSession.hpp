@@ -7,7 +7,6 @@
 #include <memory>
 #include <map>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -32,31 +31,31 @@ class DaveSession : public QObject
 {
     Q_OBJECT
 public:
+    using TransitionId = discord::dave::TransitionId;
+
     DaveSession(Core::Snowflake channelId, Core::Snowflake userId,
                 const QHash<quint32, uint64_t> &ssrcMap, QObject *parent = nullptr);
     ~DaveSession() override;
 
+    // the session description's dave_protocol_version
     void init(uint16_t protocolVersion);
 
-    // binary
-    void onExternalSenderPackage(const QByteArray &payload);
-    void onProposals(const QByteArray &payload);
-    void onAnnounceCommitTransition(const QByteArray &payload);
-    void onWelcome(const QByteArray &payload);
-
-    // json
-    void onPrepareTransition(int protocolVersion, int transitionId);
-    void onExecuteTransition(int transitionId);
-    void onPrepareEpoch(int protocolVersion, int epoch);
+    void onExternalSenderPackage(const QByteArray &package);
+    void onProposals(const QByteArray &proposals);
+    void onAnnounceCommitTransition(TransitionId transitionId, const QByteArray &commit);
+    void onWelcome(TransitionId transitionId, const QByteArray &welcome);
+    void onPrepareTransition(TransitionId transitionId, uint16_t protocolVersion);
+    void onExecuteTransition(TransitionId transitionId);
+    void onPrepareEpoch(uint64_t epoch, uint16_t protocolVersion);
 
     [[nodiscard]] size_t maxCiphertextSize(discord::dave::MediaType type, size_t frameSize);
     [[nodiscard]] std::optional<size_t> encrypt(discord::dave::MediaType type, quint32 ssrc, std::span<const uint8_t> frame, std::span<uint8_t> out);
     [[nodiscard]] size_t maxPlaintextSize(discord::dave::MediaType type, quint32 ssrc, size_t frameSize);
     [[nodiscard]] std::optional<size_t> decrypt(discord::dave::MediaType type, quint32 ssrc, std::span<const uint8_t> frame, std::span<uint8_t> out);
 
-    bool isDaveEnabled() const { return daveEnabled; }
-
-    [[nodiscard]] bool awaitsKeys() const { return !daveEnabled && !daveDowngraded; }
+    [[nodiscard]] bool isDaveEnabled() const;
+    // end-to-end encryption is on but there's no key of our own yet, so nothing can be sent
+    [[nodiscard]] bool awaitsKeys() const;
 
     using FingerprintCallback = std::function<void(const std::vector<uint8_t> &)>;
     void getPairwiseFingerprint(const std::string &userId, FingerprintCallback callback) const;
@@ -65,43 +64,54 @@ public:
 
     void setLocalSsrc(quint32 ssrc);
     void setLocalVideoCodec(quint32 ssrc, discord::dave::Codec codec);
-    void addConnectedUser(const std::string &userId);
-    void removeConnectedUser(const std::string &userId);
-    void applyKeyRatchetForSsrc(quint32 ssrc, uint64_t userId);
+    void addUser(Core::Snowflake userId);
+    // before the user's ssrcs leave the ssrc map
+    void removeUser(Core::Snowflake userId);
+    // after the ssrc went into the ssrc map
+    void onSsrcAssigned(quint32 ssrc);
 
 signals:
-    void sendKeyPackage(int opcode, const QByteArray &data);
-    void sendCommitWelcome(int opcode, const QByteArray &data);
+    void sendKeyPackage(const QByteArray &keyPackage);
+    void sendCommitWelcome(const QByteArray &commitWelcome);
     void sendReadyForTransition(int transitionId);
     void sendInvalidCommitWelcome(int transitionId);
+    void repeatedInvalidCommitWelcomes(int count);
+    void joinedGroup();
     void daveStateChanged(bool enabled);
     // its receivers can read nothing until the next key frame, which the official client then asks for
     void newKeysNeedKeyframe();
 
 private:
-    void reinit();
-    void completeTransition(int transitionId);
+    struct PreparedTransition
+    {
+        uint16_t protocolVersion = 0;
+        bool bringsKeys = false;
+    };
+
+    void prepareEpoch(uint64_t epoch, uint16_t protocolVersion);
+    void prepareTransition(TransitionId transitionId, uint16_t protocolVersion, bool bringsKeys);
+    void executeTransition(TransitionId transitionId);
+    [[nodiscard]] bool isOutsidePreparedRange(TransitionId transitionId) const;
+    [[nodiscard]] bool isAfterLastExecuted(TransitionId candidate, TransitionId executing) const;
+    void maybeSendReadyForTransition(TransitionId transitionId);
+    bool flagInvalidCommitWelcome(TransitionId transitionId);
+    void sendNewKeyPackage();
+    [[nodiscard]] std::unique_ptr<discord::dave::IKeyRatchet> keyRatchetOf(uint64_t userId, uint16_t protocolVersion) const;
+    void setUpDecryptor(quint32 ssrc, discord::dave::IDecryptor &decryptor, uint16_t protocolVersion);
     discord::dave::IDecryptor *decryptorFor(quint32 ssrc);
 
     std::unique_ptr<discord::dave::mls::ISession> mlsSession;
     std::unique_ptr<discord::dave::IEncryptor> daveEncryptor;
     std::unordered_map<quint32, std::unique_ptr<discord::dave::IDecryptor>> daveDecryptors;
 
-    uint16_t protocolVersion = 0;
-    uint16_t pendingProtocolVersion = 0;
     Core::Snowflake channelId;
     Core::Snowflake userId;
-    quint32 localSsrc = 0;
-    std::map<quint32, discord::dave::Codec> localVideoCodecs;
 
-    std::set<std::string> connectedUserIds;
-    int pendingTransitionId = -1;
-    bool daveEnabled = false;
-    bool daveDowngraded = false;
-    // transitions whose commit or welcome is processed, until executed: two can be in flight at once
-    // (people joining close together), and executing the first mustn't lose the second
-    std::set<int> readyTransitions;
-    bool pendingTransitionBringsKeys = false;
+    std::map<TransitionId, PreparedTransition> preparedTransitions;
+    std::optional<TransitionId> latestPrepared;
+    std::optional<TransitionId> latestExecuted;
+    uint16_t latestPreparedVersion = discord::dave::kDisabledVersion;
+    int consecutiveInvalidMessages = 0;
 
     const QHash<quint32, uint64_t> &ssrcMap;
 
