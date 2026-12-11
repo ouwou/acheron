@@ -84,7 +84,11 @@ void VideoSurface::dropLayer()
 {
     if (!glContainer)
         return;
-    delete glContainer;
+    // a click on the layer can get here while qt is still delivering it to that layer, so it goes later.
+    // the card goes now, or deleting the old layer later would unhook the next layer's card
+    glLayer->closeCard();
+    glContainer->hide();
+    glContainer->deleteLater();
     glContainer = nullptr;
     glLayer = nullptr;
 }

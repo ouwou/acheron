@@ -172,6 +172,7 @@ void Gateway::handleDispatch(const Inbound &data)
     if (t == "RESUMED") {
         qCInfo(LogDiscord) << "Session resumed";
         succeedBackoff();
+        emit gatewayResumed();
         return;
     }
 
@@ -834,6 +835,12 @@ void Gateway::queryGuildMembers(Core::Snowflake guildId, const QString &query, i
 void Gateway::sendVoiceStateUpdate(Core::Snowflake guildId, Core::Snowflake channelId, bool selfMute, bool selfDeaf, bool selfVideo)
 {
     sendPayload(voiceStateUpdate(guildId, channelId, selfMute, selfDeaf, selfVideo).toJson());
+}
+
+void Gateway::sendPresenceUpdate(const UpdatePresence &presence)
+{
+    PresenceUpdate msg{ presence };
+    sendPayload(msg.toJson());
 }
 
 void Gateway::sendCallConnect(Core::Snowflake channelId)

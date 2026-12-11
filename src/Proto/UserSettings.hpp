@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QByteArray>
 #include <QList>
 #include <QString>
 #include <optional>
@@ -36,8 +37,14 @@ struct CustomStatus
     QString emojiName;
     uint64_t expiresAtMs = 0; // 0 never expires
     uint64_t createdAtMs = 0;
+    std::optional<QString> label;
+    QByteArray unknownFields;
 
     static CustomStatus fromProto(ProtoReader &reader);
+    QByteArray toProto() const;
+
+    bool hasEmoji() const { return emojiId != 0 || !emojiName.isEmpty(); }
+    bool isEmpty() const { return text.isEmpty() && !hasEmoji(); }
 };
 
 struct StatusSettings
@@ -46,9 +53,13 @@ struct StatusSettings
     std::optional<CustomStatus> customStatus;
     std::optional<bool> showCurrentGame;
     uint64_t statusExpiresAtMs = 0;
+    std::optional<uint64_t> statusCreatedAtMs;
+    QByteArray unknownFields;
 
     static StatusSettings fromProto(ProtoReader &reader);
-    void mergeFrom(const StatusSettings &other);
+    QByteArray toProto() const;
+    // a PreloadedUserSettings with nothing else in it
+    QByteArray toSettingsPatch() const;
 };
 
 struct LocalizationSettings
@@ -56,7 +67,6 @@ struct LocalizationSettings
     std::optional<QString> locale;
 
     static LocalizationSettings fromProto(ProtoReader &reader);
-    void mergeFrom(const LocalizationSettings &other);
 };
 
 struct PreloadedUserSettings
@@ -68,6 +78,7 @@ struct PreloadedUserSettings
     static PreloadedUserSettings fromProto(ProtoReader &reader);
     static PreloadedUserSettings fromBase64(const QString &base64);
 
+    // replaces each top-level field the other one has
     void mergeFrom(const PreloadedUserSettings &other);
 };
 

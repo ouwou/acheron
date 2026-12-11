@@ -224,6 +224,7 @@ set(PROJECT_SOURCES
     src/Core/MemberListManager.cpp
     src/Core/RelationshipManager.cpp
     src/Core/Presence/PresenceManager.cpp
+    src/Core/Presence/OwnStatus.cpp
     src/Core/Presence/ActivityFormat.cpp
     src/Core/MurmurHash3.cpp
     src/Core/EmojiSegmenter.cpp
@@ -320,6 +321,7 @@ set(PROJECT_SOURCES
     src/UI/Dialogs/BasePopup.cpp
     src/UI/Dialogs/ChannelTopicPopup.cpp
     src/UI/Dialogs/ConfirmPopup.cpp
+    src/UI/Dialogs/CustomStatusPopup.cpp
     src/UI/Dialogs/ReactionsPopup.cpp
     src/UI/Dialogs/UserProfilePopup.cpp
     src/UI/Dialogs/ActivityCard.cpp
@@ -389,7 +391,9 @@ if(ENABLE_VOICE)
         src/Core/Audio/OpusDecoder.cpp
         src/Core/Audio/JitterBuffer.cpp
         src/Core/Audio/AudioMixer.cpp
+        src/Core/Audio/Sounds.cpp
         src/Core/Audio/NoiseSuppressor.cpp
+        sounds.qrc
     )
 endif()
 
@@ -581,6 +585,13 @@ if(BUILD_TESTS)
     target_include_directories(TestProto PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME ProtoTests COMMAND TestProto)
 
+    qt_add_executable(TestOwnStatus tests/tst_OwnStatus.cpp src/Core/Presence/OwnStatus.cpp
+        src/Proto/ProtoReader.cpp src/Proto/ProtoWriter.cpp src/Proto/UserSettings.cpp
+        src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp)
+    target_link_libraries(TestOwnStatus PRIVATE Qt::Core Qt::Network Qt::Test)
+    target_include_directories(TestOwnStatus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME OwnStatusTests COMMAND TestOwnStatus)
+
     qt_add_executable(TestProxy tests/tst_Proxy.cpp src/Core/ProxyConfig.cpp
         src/Core/Logging.cpp src/Core/ImageManager.cpp src/Core/Snowflake.cpp
         src/Discord/Voice/Socks5UdpAssociation.cpp)
@@ -643,6 +654,11 @@ if(BUILD_TESTS)
         add_media_test(TestVoiceClient VoiceClientTests tests/tst_VoiceClient.cpp)
         add_media_test(TestBrowserHeaders BrowserHeadersTests tests/tst_BrowserHeaders.cpp
             src/Discord/HttpClient.cpp src/Discord/RequestWorker.cpp src/Discord/ContextProperties.cpp)
+
+        qt_add_executable(TestSounds tests/tst_Sounds.cpp src/Core/Audio/Sounds.cpp src/Core/Audio/MiniaudioImpl.cpp sounds.qrc)
+        target_link_libraries(TestSounds PRIVATE Qt::Core Qt::Test)
+        target_include_directories(TestSounds PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src "${CMAKE_CURRENT_SOURCE_DIR}/vendor/miniaudio")
+        add_test(NAME SoundsTests COMMAND TestSounds)
 
         if(ACHERON_HAVE_VIDEO)
             target_compile_definitions(TestVoiceClient PRIVATE ACHERON_HAVE_VIDEO)
@@ -724,7 +740,8 @@ foreach(_acheron_target ${_acheron_targets})
         continue()
     endif()
     if(MSVC)
-        target_compile_options(${_acheron_target} PRIVATE $<$<CONFIG:Debug>:/ZI> $<$<NOT:$<CONFIG:Debug>>:/Zi> /utf-8)
+        # /ZI's extra sections push Client.cpp past the object file limit
+        target_compile_options(${_acheron_target} PRIVATE $<$<CONFIG:Debug>:/ZI> $<$<CONFIG:Debug>:/bigobj> $<$<NOT:$<CONFIG:Debug>>:/Zi> /utf-8)
         if(_acheron_target_type STREQUAL "EXECUTABLE")
             target_link_options(${_acheron_target} PRIVATE $<$<CONFIG:Debug>:/INCREMENTAL>)
         endif()

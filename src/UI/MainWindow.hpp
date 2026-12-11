@@ -159,6 +159,8 @@ private:
 private:
     void setupUi();
     void setupMenu();
+    void setupStatusMenu();
+    void openCustomStatusPopup();
 
     [[nodiscard]] TabEntry makeTabEntry(ChannelNode *node, ChannelNode *accountNode) const;
 

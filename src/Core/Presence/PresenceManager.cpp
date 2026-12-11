@@ -3,6 +3,7 @@
 #include <QDateTime>
 
 #include "ActivityFormat.hpp"
+#include "OwnStatus.hpp"
 #include "Core/Logging.hpp"
 
 namespace Acheron {
@@ -170,55 +171,33 @@ void PresenceManager::rebuildSelfActivities(QList<Discord::Activity> sessionActi
     selfPresence.sortedActivities = ActivityFormat::sortAndFilter(sessionActivities);
 }
 
-void PresenceManager::applyProtoStatus(const Proto::PreloadedUserSettings &settings)
+void PresenceManager::applyOwnStatus(const OwnStatus &own)
 {
-    const Proto::StatusSettings status = settings.status.has_value() ? settings.status.value() : Proto::StatusSettings();
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    showCurrentGame = own.settings().showCurrentGame.value_or(true);
 
-    showCurrentGame = status.showCurrentGame.value_or(true);
+    if (!sessionsReplaceSeen)
+        selfPresence.status = Discord::parseStatus(own.status());
 
-    if (!sessionsReplaceSeen) {
-        Discord::StatusType resolved = Discord::StatusType::ONLINE;
-        if (status.status.has_value()) {
-            resolved = Discord::parseStatus(status.status.value());
-            if (resolved == Discord::StatusType::UNKNOWN)
-                resolved = Discord::StatusType::ONLINE;
+    selfCustomStatus.reset();
+    if (const std::optional<Proto::CustomStatus> source = own.customStatus()) {
+        Discord::Activity activity;
+        activity.name = QStringLiteral("Custom Status");
+        activity.type = Discord::ActivityType::CUSTOM;
+        activity.state = source->text;
+        activity.createdAt = static_cast<qint64>(source->createdAtMs);
+
+        if (source->hasEmoji()) {
+            Discord::ActivityEmoji emoji;
+            if (!source->emojiName.isEmpty())
+                emoji.name = source->emojiName;
+            if (source->emojiId != 0)
+                emoji.id = Core::Snowflake(source->emojiId);
+            activity.emoji = emoji;
         }
 
-        if (status.statusExpiresAtMs != 0 && now > static_cast<qint64>(status.statusExpiresAtMs))
-            resolved = Discord::StatusType::ONLINE;
-
-        selfPresence.status = resolved;
+        selfCustomStatus = activity;
     }
 
-    std::optional<Discord::Activity> custom;
-    if (status.customStatus.has_value()) {
-        const Proto::CustomStatus &source = status.customStatus.value();
-        const bool expired = source.expiresAtMs != 0 && now > static_cast<qint64>(source.expiresAtMs);
-        const bool hasEmojiId = source.emojiId != 0;
-
-        if (!expired &&
-            (!source.text.isEmpty() || !source.emojiName.isEmpty() || hasEmojiId)) {
-            Discord::Activity activity;
-            activity.name = QStringLiteral("Custom Status");
-            activity.type = Discord::ActivityType::CUSTOM;
-            activity.state = source.text;
-            activity.createdAt = static_cast<qint64>(source.createdAtMs);
-
-            if (!source.emojiName.isEmpty() || hasEmojiId) {
-                Discord::ActivityEmoji emoji;
-                if (!source.emojiName.isEmpty())
-                    emoji.name = source.emojiName;
-                if (hasEmojiId)
-                    emoji.id = Core::Snowflake(source.emojiId);
-                activity.emoji = emoji;
-            }
-
-            custom = activity;
-        }
-    }
-
-    selfCustomStatus = custom;
     rebuildSelfActivities(selfPresence.sortedActivities);
     markDirty(selfUserId);
 }
