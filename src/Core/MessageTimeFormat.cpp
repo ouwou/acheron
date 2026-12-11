@@ -38,7 +38,7 @@ QString withHourCycle(const QString &format, Proto::TimestampHourCycle cycle)
 
     QString rewritten;
     bool quoted = false;
-    for (qsizetype i = 0; i < format.size(); ++i) {
+    for (QString::size_type i = 0; i < format.size(); ++i) {
         const QChar c = format[i];
         if (c == QLatin1Char('\''))
             quoted = !quoted;
