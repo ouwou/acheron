@@ -48,6 +48,7 @@ public:
         return discord::dave::EncryptionKey(std::move(key));
     }
     void DeleteKey(discord::dave::KeyGeneration) noexcept override {}
+    std::vector<uint8_t> GetDomainIdentity() const noexcept override { return {0x5A}; }
 };
 
 inline std::vector<uint8_t> encryptFrame(discord::dave::Codec codec, uint32_t ssrc, const std::vector<uint8_t> &frame)
