@@ -1299,41 +1299,48 @@ std::optional<QRect> editedMarkerRectAt(const ResolvedLayout &resolved, const QP
     return rect.toAlignedRect().translated(resolved.layout.textRect.topLeft());
 }
 
-QString shortTime(const QDateTime &timestamp)
+QFont headerNameFont(const QFont &font)
 {
-    return timestamp.toLocalTime().toString(QStringLiteral("hh:mm"));
+    QFont bold = font;
+    bold.setBold(true);
+    return bold;
 }
 
-QFont gutterTimeFont(const QFont &font)
+QFont headerTimeFont(const QFont &font)
+{
+    QFont light = font;
+    light.setWeight(QFont::Light);
+    return light;
+}
+
+QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QString &time)
+{
+    const QFontMetrics timeMetrics(headerTimeFont(font));
+    const int left = layout.headerRect.left() + QFontMetrics(headerNameFont(font)).horizontalAdvance(username) + timeMetrics.horizontalAdvance(QStringLiteral("  "));
+    return QRect(left, layout.headerRect.top(), timeMetrics.horizontalAdvance(time), layout.headerRect.height());
+}
+
+QFont gutterTimeFont(const QFont &font, const QString &widestTime)
 {
     QFont smaller = font;
     smaller.setPointSizeF(font.pointSizeF() * 0.8);
     smaller.setWeight(QFont::Light);
+    const int width = QFontMetrics(smaller).horizontalAdvance(widestTime);
+    if (width > gutterTimeWidth())
+        smaller.setPointSizeF(smaller.pointSizeF() * gutterTimeWidth() / width);
     return smaller;
 }
 
 QRect gutterTimeRect(const MessageLayout &layout, const QFont &font)
 {
-    // level with the first line of text
-    return QRect(padding(), layout.textRect.top(), avatarSize(), QFontMetrics(font).height());
+    return QRect(0, layout.textRect.top(), gutterTimeWidth(), QFontMetrics(font).height());
 }
 
-QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QDateTime &timestamp)
+std::optional<QRect> timestampRectAt(const ResolvedLayout &resolved, const QPoint &mousePos, const QString &username, const QString &headerTime)
 {
-    QFont headerFont = font;
-    headerFont.setBold(true);
-    QFont timeFont = font;
-    timeFont.setWeight(QFont::Light);
-    const int left = layout.headerRect.left() + QFontMetrics(headerFont).horizontalAdvance(username);
-    const int width = QFontMetrics(timeFont).horizontalAdvance(QStringLiteral("  ") + shortTime(timestamp));
-    return QRect(left, layout.headerRect.top(), width, layout.headerRect.height());
-}
-
-std::optional<QRect> timestampRectAt(const ResolvedLayout &resolved, const QPoint &mousePos, const QString &username, const QDateTime &timestamp)
-{
-    if (!timestamp.isValid() || resolved.ctx.isSystemMessage)
+    if (resolved.ctx.isSystemMessage)
         return std::nullopt;
-    const QRect rect = resolved.layout.showHeader ? headerTimeRect(resolved.layout, resolved.ctx.font, username, timestamp)
+    const QRect rect = resolved.layout.showHeader ? headerTimeRect(resolved.layout, resolved.ctx.font, username, headerTime)
                                                   : gutterTimeRect(resolved.layout, resolved.ctx.font);
     if (!rect.contains(mousePos))
         return std::nullopt;

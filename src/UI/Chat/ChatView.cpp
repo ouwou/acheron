@@ -1,6 +1,5 @@
 #include "ChatView.hpp"
 
-#include <QLocale>
 #include <QMenu>
 #include <QTextDocument>
 #include <QTextCursor>
@@ -13,7 +12,6 @@
 #include "Core/ImageManager.hpp"
 #include "Core/Theme/Icons.hpp"
 #include "Core/Theme/Manager.hpp"
-#include "Core/TimeUtils.hpp"
 #include "Discord/ChannelLink.hpp"
 #include "UI/Chat/FrameAnimator.hpp"
 #include "UI/Chat/GifPlayback.hpp"
@@ -611,12 +609,12 @@ bool ChatView::viewportEvent(QEvent *event)
         }
 
         const QDateTime sentTime = idx.data(ChatModel::TimestampRole).toDateTime();
-        const QString username = idx.data(ChatModel::UsernameRole).toString();
-        if (const auto timeRect = ChatLayout::timestampRectAt(resolved, helpEvent->pos(), username, sentTime)) {
-            QToolTip::showText(helpEvent->globalPos(),
-                               QLocale::system().toString(sentTime.toLocalTime(), QLocale::LongFormat),
-                               viewport(), *timeRect);
-            return true;
+        if (sentTime.isValid()) {
+            const QString username = idx.data(ChatModel::UsernameRole).toString();
+            if (const auto timeRect = ChatLayout::timestampRectAt(resolved, helpEvent->pos(), username, timeFormat.headerTime(sentTime))) {
+                QToolTip::showText(helpEvent->globalPos(), timeFormat.fullDateTime(sentTime), viewport(), *timeRect);
+                return true;
+            }
         }
 
         QDateTime editedTime = idx.data(ChatModel::EditedTimestampRole).toDateTime();
@@ -624,7 +622,7 @@ bool ChatView::viewportEvent(QEvent *event)
             auto markerRect = ChatLayout::editedMarkerRectAt(resolved, helpEvent->pos());
             if (markerRect) {
                 QToolTip::showText(helpEvent->globalPos(),
-                                   tr("Edited %1").arg(Core::TimeUtils::absoluteTime(editedTime)),
+                                   tr("Edited %1").arg(timeFormat.fullDateTime(editedTime)),
                                    viewport(), *markerRect);
                 return true;
             }
@@ -639,6 +637,12 @@ void ChatView::setShowAllTimestamps(bool show)
     if (show == showAllTimestamps)
         return;
     showAllTimestamps = show;
+    viewport()->update();
+}
+
+void ChatView::setMessageTimeFormat(const Core::MessageTimeFormat &format)
+{
+    timeFormat = format;
     viewport()->update();
 }
 

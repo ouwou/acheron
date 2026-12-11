@@ -69,11 +69,25 @@ struct LocalizationSettings
     static LocalizationSettings fromProto(ProtoReader &reader);
 };
 
+enum class TimestampHourCycle {
+    Auto = 0,
+    H12 = 1,
+    H23 = 2,
+};
+
+struct AppearanceSettings
+{
+    TimestampHourCycle timestampHourCycle = TimestampHourCycle::Auto;
+
+    static AppearanceSettings fromProto(ProtoReader &reader);
+};
+
 struct PreloadedUserSettings
 {
     std::optional<GuildFolders> guildFolders;
     std::optional<StatusSettings> status;
     std::optional<LocalizationSettings> localization;
+    std::optional<AppearanceSettings> appearance;
 
     static PreloadedUserSettings fromProto(ProtoReader &reader);
     static PreloadedUserSettings fromBase64(const QString &base64);
