@@ -6,13 +6,31 @@
 #include <QJsonDocument>
 #include <QDateTime>
 
+#include <cmath>
 #include <cstdlib>
+#include <optional>
 
 namespace Acheron {
 namespace Discord {
 namespace Voice {
 
 namespace {
+
+std::optional<double> wholeNumberUpTo(const QJsonValue &value, double max)
+{
+    if (!value.isDouble())
+        return std::nullopt;
+    const double number = value.toDouble();
+    if (number < 0 || number > max || number != std::floor(number))
+        return std::nullopt;
+    return number;
+}
+
+std::optional<int> uint16Field(const QJsonValue &value)
+{
+    const std::optional<double> number = wholeNumberUpTo(value, 65535);
+    return number ? std::optional<int>(static_cast<int>(*number)) : std::nullopt;
+}
 
 int abortOnceStopped(void *gateway, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 {
@@ -131,6 +149,23 @@ void VoiceGateway::sendDaveInvalidCommitWelcome(int transitionId)
     sendPayload(VoiceOpCode::DAVE_MLS_INVALID_COMMIT_WELCOME, d);
 }
 
+void VoiceGateway::rejoin(VoiceCloseCode code, int delayMs)
+{
+    qCWarning(LogVoice) << "Closing the voice connection with" << code << "and joining again in" << delayMs << "ms";
+
+    rejoinDelayMs = delayMs;
+    canResume = false;
+    isResuming = false;
+    lastReceivedSeq = -1;
+
+    const auto value = static_cast<uint16_t>(code);
+    const char closePayload[2] = { static_cast<char>(value >> 8), static_cast<char>(value & 0xFF) };
+    CurlUtils::wsSend(curl, curlMutex, closePayload, sizeof(closePayload), CURLWS_CLOSE, "voice close");
+
+    shouldReconnect = true;
+    heartbeatCv.notify_all();
+}
+
 void VoiceGateway::sendPayload(VoiceOpCode op, const Core::OrderedJson &d)
 {
     Core::OrderedJson obj;
@@ -238,6 +273,10 @@ void VoiceGateway::handleReady(const QJsonObject &data)
 
 void VoiceGateway::handleSessionDescription(const QJsonObject &data)
 {
+    if (!uint16Field(data["dave_protocol_version"])) {
+        emit daveMessageInvalid(QStringLiteral("op 4 dave_protocol_version"));
+        return;
+    }
     SessionDescription desc = SessionDescription::fromJson(data);
     emit sessionDescriptionReceived(desc);
 }
@@ -300,17 +339,35 @@ void VoiceGateway::handleClientsConnected(const QJsonObject &data)
 
 void VoiceGateway::handleDavePrepareTransition(const QJsonObject &data)
 {
-    emit daveTransitionPrepare(data["protocol_version"].toInt(), data["transition_id"].toInt());
+    const std::optional<int> transitionId = uint16Field(data["transition_id"]);
+    const std::optional<int> protocolVersion = uint16Field(data["protocol_version"]);
+    if (!transitionId || !protocolVersion) {
+        emit daveMessageInvalid(QStringLiteral("op 21"));
+        return;
+    }
+    emit daveTransitionPrepare(*protocolVersion, *transitionId);
 }
 
 void VoiceGateway::handleDaveExecuteTransition(const QJsonObject &data)
 {
-    emit daveTransitionExecute(data["transition_id"].toInt());
+    const std::optional<int> transitionId = uint16Field(data["transition_id"]);
+    if (!transitionId) {
+        emit daveMessageInvalid(QStringLiteral("op 22"));
+        return;
+    }
+    emit daveTransitionExecute(*transitionId);
 }
 
 void VoiceGateway::handleDavePrepareEpoch(const QJsonObject &data)
 {
-    emit daveEpochPrepare(data["protocol_version"].toInt(), data["epoch"].toInt());
+    constexpr double JAVASCRIPT_MAX_SAFE_INTEGER = 9007199254740991.0;
+    const std::optional<double> epoch = wholeNumberUpTo(data["epoch"], JAVASCRIPT_MAX_SAFE_INTEGER);
+    const std::optional<int> protocolVersion = uint16Field(data["protocol_version"]);
+    if (!epoch || !protocolVersion) {
+        emit daveMessageInvalid(QStringLiteral("op 24"));
+        return;
+    }
+    emit daveEpochPrepare(*protocolVersion, static_cast<quint64>(*epoch));
 }
 
 void VoiceGateway::identify()
@@ -364,6 +421,7 @@ void VoiceGateway::networkLoop()
 
     do {
         shouldReconnect = false;
+        rejoinDelayMs = -1;
 
         QString connectUrl = QStringLiteral("%1://%2/?v=%3")
                                      .arg(params.gatewayScheme, params.endpoint)
@@ -468,7 +526,7 @@ void VoiceGateway::networkLoop()
 
                 VoiceCloseCode cc = static_cast<VoiceCloseCode>(closeCode);
 
-                if (!wantToClose && !isFatalCloseCode(cc) && canResume) {
+                if (!wantToClose && (rejoinDelayMs >= 0 || (!isFatalCloseCode(cc) && canResume))) {
                     lastCloseCode = cc;
                     lastCloseReason = closeReason;
                     shouldReconnect = true;
@@ -488,13 +546,17 @@ void VoiceGateway::networkLoop()
                 if (meta->bytesleft == 0) {
                     if (binaryFrameBuffer.size() >= 3) {
                         const auto *raw = reinterpret_cast<const uint8_t *>(binaryFrameBuffer.constData());
-                        // uint16_t seq = (raw[0] << 8) | raw[1];
+                        const int seq = (raw[0] << 8) | raw[1];
+                        if (seq != 0)
+                            lastReceivedSeq = seq;
                         int opcode = raw[2];
                         QByteArray payload = binaryFrameBuffer.mid(3);
 
-                        qCDebug(LogVoice) << "Voice binary frame: opcode =" << opcode
+                        qCDebug(LogVoice) << "Voice binary frame: seq =" << seq << "opcode =" << opcode
                                           << "payload size =" << payload.size();
                         emit binaryPayloadReceived(opcode, payload);
+                    } else {
+                        emit daveMessageInvalid(QStringLiteral("binary frame shorter than its header"));
                     }
                     binaryFrameBuffer.clear();
                 }
@@ -523,7 +585,15 @@ void VoiceGateway::networkLoop()
             curl = nullptr;
         }
 
-        if (shouldReconnect && running && reconnectAttempts < maxReconnectAttempts) {
+        const int rejoinDelay = rejoinDelayMs.exchange(-1);
+        if (shouldReconnect && running && rejoinDelay >= 0) {
+            reconnectAttempts = 0;
+            if (heartbeatThread.joinable()) {
+                heartbeatCv.notify_all();
+                heartbeatThread.join();
+            }
+            waitUnlessStopped(std::chrono::milliseconds(rejoinDelay));
+        } else if (shouldReconnect && running && reconnectAttempts < maxReconnectAttempts) {
             reconnectAttempts++;
             isResuming = canResume.load();
 

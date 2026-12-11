@@ -188,18 +188,16 @@ void VoiceClient::VideoReceivePath::deliverFrames(quint32 ssrc, RemoteVideo &vid
     const VideoCodec codec = video.receiver->codec();
 
     for (EncodedVideoFrame &frame : frames) {
-        if (DaveSession *dave = client.daveSession.get()) {
-            if (dave->isDaveEnabled()) {
-                if (!daveDecrypt(ssrc, frame.data)) {
-                    state.decryptFailures++;
-                    qCDebug(LogDave) << "Undecryptable" << describeFrame(codec, frame.data);
-                    video.receiver->requestKeyframe();
-                    return;
-                }
-            } else if (dave->awaitsKeys()) {
+        DaveSession *dave = client.daveSession.get();
+        if (dave && !daveDecrypt(ssrc, frame.data)) {
+            if (dave->awaitsKeys()) {
                 state.droppedAwaitingDaveKeys = true;
                 return;
             }
+            state.decryptFailures++;
+            qCDebug(LogDave) << "Undecryptable" << describeFrame(codec, frame.data);
+            video.receiver->requestKeyframe();
+            return;
         }
 
         prepareForDecoder(codec, frame.data);
@@ -241,9 +239,7 @@ void VoiceClient::VideoReceivePath::onVideoState(const RemoteVideoState &remote)
             state.remoteVideos.emplace(layer.ssrc, std::move(video));
             state.rtxToPrimary.insert(layer.rtxSsrc, layer.ssrc);
 
-            client.ssrcToUserIdMap.insert(layer.ssrc, userId);
-            if (client.daveSession)
-                client.daveSession->applyKeyRatchetForSsrc(layer.ssrc, userId);
+            client.assignSsrc(layer.ssrc, userId);
         }
         if (!layers.isEmpty())
             state.remoteLayers.insert(userId, layers);

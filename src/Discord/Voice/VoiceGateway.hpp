@@ -42,6 +42,9 @@ public:
     void sendDaveReadyForTransition(int transitionId);
     void sendDaveInvalidCommitWelcome(int transitionId);
 
+    // closes with the code and identifies anew on another socket after the delay
+    void rejoin(VoiceCloseCode code, int delayMs);
+
     [[nodiscard]] uint64_t currentGeneration() const { return generation.load(); }
     // any thread
     [[nodiscard]] bool isStopping() const { return !running; }
@@ -67,7 +70,8 @@ signals:
     void binaryPayloadReceived(int opcode, const QByteArray &payload);
     void daveTransitionPrepare(int protocolVersion, int transitionId);
     void daveTransitionExecute(int transitionId);
-    void daveEpochPrepare(int protocolVersion, int epoch);
+    void daveEpochPrepare(int protocolVersion, quint64 epoch);
+    void daveMessageInvalid(const QString &what);
 
 private:
     void sendPayload(VoiceOpCode op, const Core::OrderedJson &d);
@@ -122,6 +126,7 @@ private:
     std::atomic<bool> isResuming{ false };
     std::atomic<int> reconnectAttempts{ 0 };
     static constexpr int maxReconnectAttempts = 5;
+    std::atomic<int> rejoinDelayMs{ -1 };
 
     std::atomic<uint64_t> generation{ 0 };
 };
