@@ -12,7 +12,6 @@
 #include "Core/ImageManager.hpp"
 #include "Core/Theme/Icons.hpp"
 #include "Core/Theme/Manager.hpp"
-#include "Core/TimeUtils.hpp"
 #include "Discord/ChannelLink.hpp"
 #include "UI/Chat/FrameAnimator.hpp"
 #include "UI/Chat/GifPlayback.hpp"
@@ -609,12 +608,21 @@ bool ChatView::viewportEvent(QEvent *event)
             return true;
         }
 
+        const QDateTime sentTime = idx.data(ChatModel::TimestampRole).toDateTime();
+        if (sentTime.isValid()) {
+            const QString username = idx.data(ChatModel::UsernameRole).toString();
+            if (const auto timeRect = ChatLayout::timestampRectAt(resolved, helpEvent->pos(), username, timeFormat.headerTime(sentTime))) {
+                QToolTip::showText(helpEvent->globalPos(), timeFormat.fullDateTime(sentTime), viewport(), *timeRect);
+                return true;
+            }
+        }
+
         QDateTime editedTime = idx.data(ChatModel::EditedTimestampRole).toDateTime();
         if (editedTime.isValid()) {
             auto markerRect = ChatLayout::editedMarkerRectAt(resolved, helpEvent->pos());
             if (markerRect) {
                 QToolTip::showText(helpEvent->globalPos(),
-                                   tr("Edited %1").arg(Core::TimeUtils::absoluteTime(editedTime)),
+                                   tr("Edited %1").arg(timeFormat.fullDateTime(editedTime)),
                                    viewport(), *markerRect);
                 return true;
             }
@@ -622,6 +630,20 @@ bool ChatView::viewportEvent(QEvent *event)
     }
 
     return QListView::viewportEvent(event);
+}
+
+void ChatView::setShowAllTimestamps(bool show)
+{
+    if (show == showAllTimestamps)
+        return;
+    showAllTimestamps = show;
+    viewport()->update();
+}
+
+void ChatView::setMessageTimeFormat(const Core::MessageTimeFormat &format)
+{
+    timeFormat = format;
+    viewport()->update();
 }
 
 std::optional<ChatView::ReactionPill> ChatView::reactionPill(const QModelIndex &index, const ChatLayout::ResolvedLayout &resolved, const std::optional<ChatLayout::HitRegion> &region)

@@ -554,6 +554,8 @@ void MainWindow::detachInstance(Core::Snowflake accountId)
     disconnect(msgs->reactors(), nullptr, chatView, nullptr);
     disconnect(msgs->pins(), nullptr, this, nullptr);
     disconnect(currentInstance->discord(), &Discord::Client::typingStart, this, nullptr);
+    disconnect(currentInstance->discord(), &Discord::Client::ready, this, &MainWindow::applyMessageTimeFormat);
+    disconnect(currentInstance->discord(), &Discord::Client::settingsChanged, this, &MainWindow::applyMessageTimeFormat);
     disconnect(currentInstance->permissions(), nullptr, this, nullptr);
     disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
     disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
@@ -574,6 +576,12 @@ void MainWindow::detachInstance(Core::Snowflake accountId)
     currentInstance = nullptr;
 }
 
+void MainWindow::applyMessageTimeFormat()
+{
+    if (currentInstance)
+        chatView->setMessageTimeFormat(Core::MessageTimeFormat::forAccount(currentInstance->discord()->getSettings()));
+}
+
 void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
 {
     if (currentInstance) {
@@ -586,6 +594,8 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
         disconnect(msgs->reactors(), nullptr, chatView, nullptr);
         disconnect(msgs->pins(), nullptr, this, nullptr);
         disconnect(currentInstance->discord(), &Discord::Client::typingStart, this, nullptr);
+        disconnect(currentInstance->discord(), &Discord::Client::ready, this, &MainWindow::applyMessageTimeFormat);
+        disconnect(currentInstance->discord(), &Discord::Client::settingsChanged, this, &MainWindow::applyMessageTimeFormat);
         disconnect(currentInstance->permissions(), nullptr, this, nullptr);
         disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
         disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
@@ -625,6 +635,9 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
             currentInstance->memberList(), &Core::MemberListManager::updateSubscriptionRange);
 
     chatView->setCurrentUserId(currentInstance->accountId());
+    applyMessageTimeFormat();
+    connect(currentInstance->discord(), &Discord::Client::ready, this, &MainWindow::applyMessageTimeFormat);
+    connect(currentInstance->discord(), &Discord::Client::settingsChanged, this, &MainWindow::applyMessageTimeFormat);
     chatView->setEmojiManager(currentInstance->emojis(), currentInstance->accountId());
     chatView->setFavoriteGifs(currentInstance->favoriteGifs());
     connect(currentInstance->favoriteGifs(), &Core::FavoriteGifs::limitReached, this, &MainWindow::showFavoriteGifLimit, Qt::UniqueConnection);
@@ -1479,6 +1492,7 @@ void MainWindow::setupUi()
     channelToolbar->hide();
 
     chatView = new ChatView(rightSideWidget);
+    chatView->setShowAllTimestamps(QSettings().value("chat/show_all_timestamps", false).toBool());
     chatView->setFont(Core::Theme::Manager::instance().font(Core::Theme::FontRole::Message));
     messageInput = new MessageInput(rightSideWidget);
     memberSearch = new MemberSearch(this);
@@ -3037,6 +3051,7 @@ void MainWindow::openSettingsWindow()
             setChannelListMode(classic ? ChannelListMode::Classic : ChannelListMode::Tree);
         });
         connect(settingsWindow, &SettingsWindow::channelListIndentChanged, this, &MainWindow::applyChannelIndent);
+        connect(settingsWindow, &SettingsWindow::showAllTimestampsChanged, chatView, &ChatView::setShowAllTimestamps);
         connect(settingsWindow, &SettingsWindow::closeToTrayChanged, this, &MainWindow::applyCloseToTray);
         connect(settingsWindow, &SettingsWindow::animateEmojiChanged, this, [this](bool enabled) {
             chatView->frameAnimator()->setEmojiEnabled(enabled);

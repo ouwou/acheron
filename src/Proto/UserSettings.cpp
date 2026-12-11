@@ -372,6 +372,31 @@ LocalizationSettings LocalizationSettings::fromProto(ProtoReader &reader)
     return settings;
 }
 
+AppearanceSettings AppearanceSettings::fromProto(ProtoReader &reader)
+{
+    AppearanceSettings settings;
+    Tag tag;
+
+    while (reader.readTag(tag)) {
+        switch (tag.fieldNumber) {
+        // TimestampHourCycle timestamp_hour_cycle
+        case 9: {
+            uint64_t value = 0;
+            if (tag.wireType != WireType::VARINT)
+                reader.skipField(tag.wireType);
+            else if (reader.readVarint(value) && (value == uint64_t(TimestampHourCycle::H12) || value == uint64_t(TimestampHourCycle::H23)))
+                settings.timestampHourCycle = TimestampHourCycle(value);
+            break;
+        }
+        default:
+            reader.skipField(tag.wireType);
+            break;
+        }
+    }
+
+    return settings;
+}
+
 PreloadedUserSettings PreloadedUserSettings::fromProto(ProtoReader &reader)
 {
     PreloadedUserSettings settings;
@@ -399,6 +424,19 @@ PreloadedUserSettings PreloadedUserSettings::fromProto(ProtoReader &reader)
                 if (reader.readLengthDelimited(nested)) {
                     ProtoReader nestedReader(nested);
                     settings.localization = LocalizationSettings::fromProto(nestedReader);
+                }
+            } else {
+                reader.skipField(tag.wireType);
+            }
+            break;
+        }
+        // optional AppearanceSettings appearance
+        case 13: {
+            if (tag.wireType == WireType::LENGTH_DELIMITED) {
+                QByteArray nested;
+                if (reader.readLengthDelimited(nested)) {
+                    ProtoReader nestedReader(nested);
+                    settings.appearance = AppearanceSettings::fromProto(nestedReader);
                 }
             } else {
                 reader.skipField(tag.wireType);
@@ -439,6 +477,8 @@ void PreloadedUserSettings::mergeFrom(const PreloadedUserSettings &other)
         guildFolders = other.guildFolders;
     if (other.localization.has_value())
         localization = other.localization;
+    if (other.appearance.has_value())
+        appearance = other.appearance;
     if (other.status.has_value())
         status = other.status;
 }

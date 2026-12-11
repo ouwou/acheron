@@ -12,6 +12,7 @@
 #include "Core/Emoji/EmojiManager.hpp"
 #include "Core/Gifs/FavoriteGifs.hpp"
 #include "Core/MessageReactors.hpp"
+#include "Core/MessageTimeFormat.hpp"
 #include "Core/Snowflake.hpp"
 #include "Discord/Client.hpp"
 #include "UI/Input/MentionText.hpp"
@@ -78,6 +79,11 @@ public:
     bool replyBarHoveredAtPaint() const { return hoveredReplyBar; }
     int hoveredMessageRowAtPaint() const { return hoveredMessage.isValid() ? hoveredMessage.row() : -1; }
     int editingRow() const { return currentEditingIndex.isValid() ? currentEditingIndex.row() : -1; }
+
+    void setShowAllTimestamps(bool show);
+    [[nodiscard]] bool showsAllTimestamps() const { return showAllTimestamps; }
+    void setMessageTimeFormat(const Core::MessageTimeFormat &format);
+    [[nodiscard]] const Core::MessageTimeFormat &messageTimeFormat() const { return timeFormat; }
 
     // jump flash
     int highlightedRow() const;
@@ -231,6 +237,8 @@ private:
     JumpToPresentBar *jumpToPresentBar = nullptr;
     MessageActionBar *actionBar = nullptr;
     QPersistentModelIndex hoveredMessage;
+    bool showAllTimestamps = false;
+    Core::MessageTimeFormat timeFormat;
     std::optional<QPoint> hoverHeldAt;
     Core::Snowflake actionBarMessageId = Core::Snowflake::Invalid;
     Core::Snowflake pendingJumpMessageId = Core::Snowflake::Invalid;

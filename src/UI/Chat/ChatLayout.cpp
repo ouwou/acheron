@@ -1299,6 +1299,54 @@ std::optional<QRect> editedMarkerRectAt(const ResolvedLayout &resolved, const QP
     return rect.toAlignedRect().translated(resolved.layout.textRect.topLeft());
 }
 
+QFont headerNameFont(const QFont &font)
+{
+    QFont bold = font;
+    bold.setBold(true);
+    return bold;
+}
+
+QFont headerTimeFont(const QFont &font)
+{
+    QFont light = font;
+    light.setWeight(QFont::Light);
+    return light;
+}
+
+QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QString &time)
+{
+    const QFontMetrics timeMetrics(headerTimeFont(font));
+    const int left = layout.headerRect.left() + QFontMetrics(headerNameFont(font)).horizontalAdvance(username) + timeMetrics.horizontalAdvance(QStringLiteral("  "));
+    return QRect(left, layout.headerRect.top(), timeMetrics.horizontalAdvance(time), layout.headerRect.height());
+}
+
+QFont gutterTimeFont(const QFont &font, const QString &widestTime)
+{
+    QFont smaller = font;
+    smaller.setPointSizeF(font.pointSizeF() * 0.8);
+    smaller.setWeight(QFont::Light);
+    const int width = QFontMetrics(smaller).horizontalAdvance(widestTime);
+    if (width > gutterTimeWidth())
+        smaller.setPointSizeF(smaller.pointSizeF() * gutterTimeWidth() / width);
+    return smaller;
+}
+
+QRect gutterTimeRect(const MessageLayout &layout, const QFont &font)
+{
+    return QRect(0, layout.textRect.top(), gutterTimeWidth(), QFontMetrics(font).height());
+}
+
+std::optional<QRect> timestampRectAt(const ResolvedLayout &resolved, const QPoint &mousePos, const QString &username, const QString &headerTime)
+{
+    if (resolved.ctx.isSystemMessage)
+        return std::nullopt;
+    const QRect rect = resolved.layout.showHeader ? headerTimeRect(resolved.layout, resolved.ctx.font, username, headerTime)
+                                                  : gutterTimeRect(resolved.layout, resolved.ctx.font);
+    if (!rect.contains(mousePos))
+        return std::nullopt;
+    return rect;
+}
+
 QPixmap createBlurredPixmap(const QPixmap &source, int blurRadius)
 {
     if (source.isNull())

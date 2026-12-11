@@ -26,6 +26,10 @@ constexpr int avatarSize() noexcept
 {
     return 32;
 }
+constexpr int gutterTimeWidth() noexcept
+{
+    return padding() + avatarSize() + padding() / 2;
+}
 constexpr int separatorHeight() noexcept
 {
     return 24;
@@ -339,6 +343,13 @@ int hitTestCharIndex(const ResolvedLayout &resolved, const QPoint &viewportPos);
 QString getLinkAt(const ResolvedLayout &resolved, const QPoint &mousePos);
 std::optional<QRect> editedMarkerRectAt(const ResolvedLayout &resolved, const QPoint &mousePos);
 int hitTestCharIndex(const QAbstractItemView *view, const QModelIndex &index, const QPoint &viewportPos);
+
+QFont headerNameFont(const QFont &font);
+QFont headerTimeFont(const QFont &font);
+QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QString &time);
+QFont gutterTimeFont(const QFont &font, const QString &widestTime);
+QRect gutterTimeRect(const MessageLayout &layout, const QFont &font);
+std::optional<QRect> timestampRectAt(const ResolvedLayout &resolved, const QPoint &mousePos, const QString &username, const QString &headerTime);
 
 QString formatFileSize(qint64 bytes);
 

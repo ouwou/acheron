@@ -418,6 +418,8 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
     const QString username = index.data(ChatModel::UsernameRole).toString();
     const QPixmap avatar = qvariant_cast<QPixmap>(index.data(ChatModel::AvatarRole));
     const QDateTime timestamp = index.data(ChatModel::TimestampRole).toDateTime().toLocalTime();
+    static const Core::MessageTimeFormat systemTimeFormat;
+    const Core::MessageTimeFormat &timeFormat = chatView ? chatView->messageTimeFormat() : systemTimeFormat;
 
 // debug paint
 #if 0
@@ -536,10 +538,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
         if (!avatar.isNull())
             painter->drawPixmap(layout.avatarRect, avatar);
 
-        QFont headerFont = option.font;
-        headerFont.setBold(true);
-        painter->setFont(headerFont);
-        QFontMetrics headerFm(headerFont);
+        painter->setFont(ChatLayout::headerNameFont(option.font));
 
         QColor headerColor;
         if (option.state & QStyle::State_Selected) {
@@ -552,15 +551,17 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
         painter->setPen(headerColor);
         painter->drawText(layout.headerRect, Qt::AlignLeft | Qt::AlignTop, username);
 
-        QFont timestampFont = option.font;
-        timestampFont.setWeight(QFont::Light);
-        painter->setFont(timestampFont);
-
-        int usernameWidth = headerFm.horizontalAdvance(username);
-        QRect timestampRect = layout.headerRect.adjusted(usernameWidth, 0, 0, 0);
+        if (timestamp.isValid()) {
+            const QString time = timeFormat.headerTime(timestamp);
+            painter->setFont(ChatLayout::headerTimeFont(option.font));
+            painter->setPen(option.palette.text().color().darker(150));
+            painter->drawText(ChatLayout::headerTimeRect(layout, option.font, username, time), Qt::AlignLeft | Qt::AlignTop | Qt::TextDontClip, time);
+        }
+    } else if (!ctx.isSystemMessage && timestamp.isValid() && chatView &&
+               (chatView->showsAllTimestamps() || chatView->hoveredMessageRowAtPaint() == index.row())) {
+        painter->setFont(ChatLayout::gutterTimeFont(option.font, timeFormat.widestShortTime()));
         painter->setPen(option.palette.text().color().darker(150));
-        painter->drawText(timestampRect, Qt::AlignLeft | Qt::AlignTop,
-                          "  " + timestamp.toString("hh:mm"));
+        painter->drawText(ChatLayout::gutterTimeRect(layout, option.font), Qt::AlignRight | Qt::AlignVCenter, timeFormat.shortTime(timestamp));
     }
 
     Snowflake msgId = index.data(ChatModel::MessageIdRole).toULongLong();

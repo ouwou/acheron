@@ -221,6 +221,7 @@ set(PROJECT_SOURCES
     src/Core/PermissionComputer.cpp
     src/Core/RoleHierarchy.cpp
     src/Core/ReadStateManager.cpp
+    src/Core/MessageTimeFormat.cpp
     src/Core/MemberListManager.cpp
     src/Core/RelationshipManager.cpp
     src/Core/Presence/PresenceManager.cpp
@@ -591,6 +592,12 @@ if(BUILD_TESTS)
     target_link_libraries(TestOwnStatus PRIVATE Qt::Core Qt::Network Qt::Test)
     target_include_directories(TestOwnStatus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME OwnStatusTests COMMAND TestOwnStatus)
+
+    qt_add_executable(TestMessageTimeFormat tests/tst_MessageTimeFormat.cpp src/Core/MessageTimeFormat.cpp
+        src/Proto/ProtoReader.cpp src/Proto/ProtoWriter.cpp src/Proto/UserSettings.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp)
+    target_link_libraries(TestMessageTimeFormat PRIVATE Qt::Core Qt::Test)
+    target_include_directories(TestMessageTimeFormat PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME MessageTimeFormatTests COMMAND TestMessageTimeFormat)
 
     qt_add_executable(TestProxy tests/tst_Proxy.cpp src/Core/ProxyConfig.cpp
         src/Core/Logging.cpp src/Core/ImageManager.cpp src/Core/Snowflake.cpp
