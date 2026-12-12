@@ -162,6 +162,9 @@ private:
     void setupMenu();
     void setupStatusMenu();
     void openCustomStatusPopup();
+    void setupAutoIdle();
+    void checkAutoIdle();
+    void setAway(qint64 sinceMs);
 
     [[nodiscard]] TabEntry makeTabEntry(ChannelNode *node, ChannelNode *accountNode) const;
 
@@ -325,6 +328,13 @@ private:
     bool savedRailIsHome = true;
     Core::Snowflake savedRailAccountId;
     Core::Snowflake savedRailGuildId;
+
+    // automatic Idle status
+    static constexpr int AutoIdleCheckMs = 30 * 1000;
+    static constexpr int AutoIdleReturnCheckMs = 3 * 1000;
+    class IdleMonitor *idleMonitor = nullptr;
+    QTimer *idleTimer = nullptr;
+    qint64 awaySinceMs = 0;
 };
 
 } // namespace UI

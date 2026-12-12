@@ -176,7 +176,7 @@ private slots:
     {
         Discord::PresenceUpdate update;
         update.status = QStringLiteral("dnd");
-        update.since = 0;
+        update.since = qint64(0);
         update.afk = false;
         QCOMPARE(update.toJson().toBytes(), QByteArray(R"({"op":3,"d":{"status":"dnd","since":0,"activities":[],"afk":false}})"));
     }
@@ -189,6 +189,38 @@ private slots:
         own.handleReady(withCustom(custom, "invisible"));
         QCOMPARE(presences.size(), 1);
         QCOMPARE(presences.first(), QByteArray(R"({"status":"invisible","since":0,"activities":[],"afk":false})"));
+    }
+
+    void awayWhileOnlineShowsIdle()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom(Proto::CustomStatus()));
+        own.setAway(1000);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"idle","since":1000,"activities":[],"afk":true})"));
+        own.setAway(0);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
+    }
+
+    void awayKeepsAChosenStatus()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom(Proto::CustomStatus(), "dnd"));
+        own.setAway(1000);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"dnd","since":1000,"activities":[],"afk":true})"));
+    }
+
+    void anotherSessionInUseKeepsOnline()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom(Proto::CustomStatus()));
+        own.setAway(1000);
+        QVERIFY(presences.last().startsWith(R"({"status":"idle")"));
+
+        own.setOtherSessionInUse(true);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":1000,"activities":[],"afk":true})"));
+
+        own.setOtherSessionInUse(false);
+        QVERIFY(presences.last().startsWith(R"({"status":"idle")"));
     }
 
     void followsOtherDevicesAndSkipsRepeats()
