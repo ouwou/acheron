@@ -778,6 +778,20 @@ void VoiceManager::playJoinLeaveSound(Snowflake channelBefore, int othersBefore)
         playSound(*sound);
 }
 
+void VoiceManager::playMessageSound()
+{
+    if (selfDeaf)
+        return;
+    std::shared_ptr<const SoundClip> clip = loadSound(Sound::Message);
+    if (!clip)
+        return;
+
+    IAudioBackend *audio = backend();
+    QMetaObject::invokeMethod(audio, [audio, clip = std::move(clip), device = settings.outputDevice, volume = settings.outputVolume]() {
+        playSoundOn(*audio, clip, device, volume);
+    });
+}
+
 void VoiceManager::playSound(Sound sound)
 {
     if (!settings.joinLeaveSounds)
