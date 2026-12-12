@@ -394,6 +394,7 @@ if(ENABLE_VOICE)
         src/Core/Audio/AudioMixer.cpp
         src/Core/Audio/Sounds.cpp
         src/Core/Audio/NoiseSuppressor.cpp
+        src/Core/Audio/AutomaticGainControl.cpp
         sounds.qrc
     )
 endif()
@@ -617,6 +618,11 @@ if(BUILD_TESTS)
     target_link_libraries(TestVolumeCurve PRIVATE Qt::Core Qt::Test)
     target_include_directories(TestVolumeCurve PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     add_test(NAME VolumeCurveTests COMMAND TestVolumeCurve)
+
+    qt_add_executable(TestAutomaticGainControl tests/tst_AutomaticGainControl.cpp src/Core/Audio/AutomaticGainControl.cpp)
+    target_link_libraries(TestAutomaticGainControl PRIVATE Qt::Core Qt::Test)
+    target_include_directories(TestAutomaticGainControl PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    add_test(NAME AutomaticGainControlTests COMMAND TestAutomaticGainControl)
 
     qt_add_executable(TestStreams tests/tst_Streams.cpp src/Core/Streams/StreamManager.cpp
         src/Core/Streams/StreamPreviews.cpp src/Discord/StreamKey.cpp src/Core/Logging.cpp

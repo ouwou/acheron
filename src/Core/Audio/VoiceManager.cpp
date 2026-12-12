@@ -25,6 +25,7 @@ void applySettings(AudioPipeline *pipeline, const VoiceSettings &chosen)
     pipeline->setVadThreshold(static_cast<float>(chosen.vadThreshold));
     pipeline->setNoiseSuppressionEnabled(chosen.noiseSuppression);
     pipeline->setUseRnnoiseVad(chosen.rnnoiseVad);
+    pipeline->setAutomaticGainControlEnabled(chosen.automaticGainControl);
     pipeline->setOpusApplication(chosen.opusApplication);
     pipeline->setOpusBitrate(chosen.opusBitrateKbps * 1000);
     pipeline->setOpusComplexity(chosen.opusComplexity);

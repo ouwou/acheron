@@ -22,6 +22,7 @@ struct VoiceSettings
     int vadThreshold = 100;
     bool noiseSuppression = true;
     bool rnnoiseVad = true;
+    bool automaticGainControl = true;
     int opusApplication = OPUS_APPLICATION_VOIP;
     int opusBitrateKbps = 64;
     int opusComplexity = 5;

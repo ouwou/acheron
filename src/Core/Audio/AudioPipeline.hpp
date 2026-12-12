@@ -25,6 +25,7 @@ class OpusEncoder;
 class OpusDecoder;
 class JitterBuffer;
 class NoiseSuppressor;
+class AutomaticGainControl;
 
 struct SpeakerState
 {
@@ -66,6 +67,7 @@ public slots:
     void setVadThreshold(float threshold);
     void setNoiseSuppressionEnabled(bool enabled);
     void setUseRnnoiseVad(bool enabled);
+    void setAutomaticGainControlEnabled(bool enabled);
 
     void setOpusApplication(int application);
     void setOpusBitrate(int bitrate);
@@ -98,6 +100,8 @@ private:
     QTimer *mixTimer = nullptr;
     std::unique_ptr<OpusEncoder> encoder;
     std::unique_ptr<NoiseSuppressor> noiseSuppressor;
+    std::unique_ptr<AutomaticGainControl> automaticGainControl;
+    QByteArray inputDevice;
     std::unordered_map<quint64, SpeakerState> speakers;
     QHash<quint32, float> sourceVolumes;
 
@@ -117,6 +121,7 @@ private:
     bool useRnnoiseVad = false;
 #endif
     float vadProbabilityThreshold = 0.5f;
+    bool automaticGainControlEnabled = true;
 
     int opusApplication = OPUS_APPLICATION_VOIP;
     int opusBitrate = 64000;

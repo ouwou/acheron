@@ -63,20 +63,18 @@ void NoiseSuppressor::reconfigure(int channels)
 #endif
 }
 
-QByteArray NoiseSuppressor::process(const QByteArray &pcmFrame, float &outVoiceProb)
+QByteArray NoiseSuppressor::process(const QByteArray &pcmFrame, VoiceProbabilities &outVoiceProbs)
 {
-    outVoiceProb = -1.0f;
+    outVoiceProbs.fill(-1.0f);
 
 #ifdef ACHERON_HAVE_RNNOISE
-    if (!states[0] || pcmFrame.size() != AUDIO_FRAME_SIZE)
+    if (!states[0] || pcmFrame.size() != AUDIO_FRAME_SIZE || rnnoise_get_frame_size() != BLOCK_SAMPLES)
         return pcmFrame;
 
-    const int frameSize = rnnoise_get_frame_size();
     const auto *in = reinterpret_cast<const int16_t *>(pcmFrame.constData());
 
     QByteArray out(AUDIO_FRAME_SIZE, '\0');
     auto *outSamples = reinterpret_cast<int16_t *>(out.data());
-    float prob = 0.0f;
 
     if (states[1]) {
         // stereo
@@ -86,10 +84,11 @@ QByteArray NoiseSuppressor::process(const QByteArray &pcmFrame, float &outVoiceP
             left[i] = static_cast<float>(in[i * AUDIO_CHANNELS]);
             right[i] = static_cast<float>(in[i * AUDIO_CHANNELS + 1]);
         }
-        for (int off = 0; off + frameSize <= AUDIO_FRAME_SAMPLES; off += frameSize) {
+        for (size_t block = 0; block < outVoiceProbs.size(); block++) {
+            const size_t off = block * BLOCK_SAMPLES;
             float pl = rnnoise_process_frame(states[0], left.data() + off, left.data() + off);
             float pr = rnnoise_process_frame(states[1], right.data() + off, right.data() + off);
-            prob = std::max({ prob, pl, pr });
+            outVoiceProbs[block] = std::max(pl, pr);
         }
         for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
             outSamples[i * AUDIO_CHANNELS] = floatToSample(left[i]);
@@ -100,10 +99,8 @@ QByteArray NoiseSuppressor::process(const QByteArray &pcmFrame, float &outVoiceP
         std::array<float, AUDIO_FRAME_SAMPLES> mono;
         for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++)
             mono[i] = static_cast<float>(in[i * AUDIO_CHANNELS]);
-        for (int off = 0; off + frameSize <= AUDIO_FRAME_SAMPLES; off += frameSize) {
-            float p = rnnoise_process_frame(states[0], mono.data() + off, mono.data() + off);
-            prob = std::max(prob, p);
-        }
+        for (size_t block = 0; block < outVoiceProbs.size(); block++)
+            outVoiceProbs[block] = rnnoise_process_frame(states[0], mono.data() + block * BLOCK_SAMPLES, mono.data() + block * BLOCK_SAMPLES);
         for (int i = 0; i < AUDIO_FRAME_SAMPLES; i++) {
             int16_t s = floatToSample(mono[i]);
             outSamples[i * AUDIO_CHANNELS] = s;
@@ -111,7 +108,6 @@ QByteArray NoiseSuppressor::process(const QByteArray &pcmFrame, float &outVoiceP
         }
     }
 
-    outVoiceProb = prob;
     return out;
 #else
     return pcmFrame;

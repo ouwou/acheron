@@ -4,6 +4,7 @@
 #include "OpusDecoder.hpp"
 #include "JitterBuffer.hpp"
 #include "AudioMixer.hpp"
+#include "AutomaticGainControl.hpp"
 #include "NoiseSuppressor.hpp"
 
 #include "Core/Logging.hpp"
@@ -20,6 +21,8 @@ namespace Core {
 namespace Audio {
 
 namespace {
+
+static_assert(NoiseSuppressor::BLOCK_SAMPLES == AutomaticGainControl::BLOCK_SAMPLES);
 
 quint64 speakerKey(quint32 source, quint32 ssrc)
 {
@@ -60,6 +63,8 @@ void AudioPipeline::start(IAudioBackend *backend, bool capturing)
     noiseSuppressor = std::make_unique<NoiseSuppressor>();
     if (!noiseSuppressor->init())
         noiseSuppressor.reset();
+    automaticGainControl = std::make_unique<AutomaticGainControl>();
+    inputDevice.clear();
 
     rmsThrottleTimer.start();
     userRmsThrottleTimer.start();
@@ -99,6 +104,7 @@ void AudioPipeline::stop()
 
     encoder.reset();
     noiseSuppressor.reset();
+    automaticGainControl.reset();
 
     audioBackend = nullptr;
 
@@ -241,6 +247,9 @@ void AudioPipeline::setInputDevice(const QByteArray &deviceId)
     if (!audioBackend)
         return;
 
+    if (deviceId != inputDevice && automaticGainControl)
+        automaticGainControl->reset();
+    inputDevice = deviceId;
     audioBackend->setInputDevice(deviceId);
     reconfigureNoiseSuppressorChannels();
 }
@@ -282,6 +291,13 @@ void AudioPipeline::setNoiseSuppressionEnabled(bool enabled)
 void AudioPipeline::setUseRnnoiseVad(bool enabled)
 {
     useRnnoiseVad = enabled;
+}
+
+void AudioPipeline::setAutomaticGainControlEnabled(bool enabled)
+{
+    if (enabled && !automaticGainControlEnabled && automaticGainControl)
+        automaticGainControl->reset();
+    automaticGainControlEnabled = enabled;
 }
 
 void AudioPipeline::initializeEncoder()
@@ -356,15 +372,26 @@ void AudioPipeline::onAudioCaptured(const QByteArray &pcmData)
         return;
 
     QByteArray frame = pcmData;
-    float voiceProb = -1.0f;
-    if (noiseSuppressor && (noiseSuppressionEnabled || useRnnoiseVad)) {
-        QByteArray denoised = noiseSuppressor->process(pcmData, voiceProb);
+    const bool controllingGain = automaticGainControl && automaticGainControlEnabled;
+    NoiseSuppressor::VoiceProbabilities voiceProbs;
+    voiceProbs.fill(-1.0f);
+    if (noiseSuppressor && (noiseSuppressionEnabled || useRnnoiseVad || controllingGain)) {
+        QByteArray denoised = noiseSuppressor->process(pcmData, voiceProbs);
         if (noiseSuppressionEnabled)
             frame = denoised;
     }
+    const float voiceProb = *std::max_element(voiceProbs.begin(), voiceProbs.end());
 
+    // the sensitivity applies to the mic's own level, the one the settings page shows
     float rms = 0.0f;
     bool rmsVoice = detectVoiceActivity(frame, rms);
+
+    // without rnnoise there's nothing to tell speech from noise
+    if (controllingGain && voiceProb >= 0.0f) {
+        auto *samples = reinterpret_cast<int16_t *>(frame.data());
+        for (size_t block = 0; block < voiceProbs.size(); block++)
+            automaticGainControl->process(samples + block * NoiseSuppressor::BLOCK_SAMPLES * AUDIO_CHANNELS, AUDIO_CHANNELS, voiceProbs[block]);
+    }
 
     bool voiceDetected;
     if (useRnnoiseVad && voiceProb >= 0.0f)
