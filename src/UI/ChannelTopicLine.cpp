@@ -1,13 +1,12 @@
 #include "ChannelTopicLine.hpp"
 
-#include <QAbstractTextDocumentLayout>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QTextBlock>
-#include <QTextLayout>
 
 #include <cmath>
 
+#include "Core/Markdown/Parser.hpp"
+#include "UI/Chat/MarkdownDecorations.hpp"
 #include "UI/Chat/MessageTextDocument.hpp"
 
 namespace Acheron {
@@ -22,10 +21,26 @@ ChannelTopicLine::ChannelTopicLine(Core::ImageManager *images, QWidget *parent)
 {
     setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     setForegroundRole(QPalette::PlaceholderText);
+    relativeTimeTimer.setInterval(1000);
+    connect(&relativeTimeTimer, &QTimer::timeout, this, &ChannelTopicLine::refreshRelativeTimes);
 }
 
-void ChannelTopicLine::setTopicHtml(const QString &html, Core::Snowflake accountId)
+void ChannelTopicLine::refreshRelativeTimes()
 {
+    const QString current = Core::Markdown::withCurrentRelativeTimes(topicHtml);
+    if (current != topicHtml)
+        setTopicHtml(current, accountId);
+}
+
+void ChannelTopicLine::setTopicHtml(const QString &html, Core::Snowflake forAccount)
+{
+    topicHtml = html;
+    accountId = forAccount;
+    if (!Core::Markdown::holdsRelativeTimes(html))
+        relativeTimeTimer.stop();
+    else if (!relativeTimeTimer.isActive())
+        relativeTimeTimer.start();
+
     delete document;
     document = nullptr;
     if (!html.isEmpty()) {
@@ -50,32 +65,9 @@ void ChannelTopicLine::paintEvent(QPaintEvent *)
         return;
 
     QPainter painter(this);
-    const QColor textColor = palette().color(foregroundRole());
-    const qreal top = (height() - document->size().height()) / 2.0;
-
-    const QString ellipsis = QStringLiteral("…");
-    const QTextBlock block = document->firstBlock();
-    const QTextLine line = block.layout()->lineCount() > 0 ? block.layout()->lineAt(0) : QTextLine();
-    const bool overflows = line.isValid() && document->idealWidth() > width();
-    qreal visibleWidth = width();
-    if (overflows) {
-        const int firstHiddenCharacter = line.xToCursor(width() - fontMetrics().horizontalAdvance(ellipsis), QTextLine::CursorOnCharacter);
-        visibleWidth = line.cursorToX(firstHiddenCharacter);
-    }
-
-    painter.save();
-    painter.setClipRect(QRectF(0, 0, visibleWidth, height()));
-    painter.translate(0, top);
-    QAbstractTextDocumentLayout::PaintContext context;
-    context.palette.setColor(QPalette::Text, textColor);
-    document->documentLayout()->draw(&painter, context);
-    painter.restore();
-
-    if (overflows) {
-        const qreal baseline = top + document->documentLayout()->blockBoundingRect(block).top() + line.y() + line.ascent();
-        painter.setPen(textColor);
-        painter.drawText(QPointF(visibleWidth, baseline), ellipsis);
-    }
+    painter.translate(0, (height() - document->size().height()) / 2.0);
+    // the topic opens in its popup, where a spoiler can be revealed
+    MarkdownDecorations::paintElidedLine(&painter, *document, width(), palette().color(foregroundRole()));
 }
 
 void ChannelTopicLine::mouseReleaseEvent(QMouseEvent *event)

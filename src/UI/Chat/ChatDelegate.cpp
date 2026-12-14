@@ -4,6 +4,7 @@
 #include "ChatLayout.hpp"
 #include "ChatView.hpp"
 #include "Core/LottieDecoder.hpp"
+#include "Core/Markdown/Parser.hpp"
 #include "Core/Theme/Icons.hpp"
 #include "Core/Theme/Manager.hpp"
 #include "Core/Media/Player.hpp"
@@ -13,10 +14,13 @@
 #include "UI/Chat/GifPainting.hpp"
 #include "UI/Chat/GifPlayback.hpp"
 #include "UI/Chat/InlineVideoController.hpp"
+#include "UI/Chat/MarkdownDecorations.hpp"
 #include "UI/Chat/MediaTarget.hpp"
 #include "UI/Chat/VideoControls.hpp"
 
 #include <QCache>
+#include <QTextBlock>
+#include <QTextLayout>
 
 #include <algorithm>
 
@@ -107,8 +111,19 @@ static void applyTextSelection(QAbstractTextDocumentLayout::PaintContext &paintC
     paintCtx.selections.append(sel);
 }
 
+static void drawMarkdownDocument(QPainter *painter, QTextDocument *doc, QAbstractTextDocumentLayout::PaintContext paintCtx, const ChatModel *model, const ChatView *view, const DocCacheKey &key)
+{
+    const QSet<int> revealedSpoilers = model->revealedTextSpoilers(key);
+    const MarkdownDecorations::Hovered hovered = view ? view->hoveredTextAtPaint(key) : MarkdownDecorations::Hovered();
+    if (const auto mention = MarkdownDecorations::hoveredMention(*doc, hovered))
+        paintCtx.selections.prepend(*mention);
+    MarkdownDecorations::paintBehindText(painter, *doc, revealedSpoilers, hovered);
+    doc->documentLayout()->draw(painter, paintCtx);
+    MarkdownDecorations::paintOverText(painter, *doc, revealedSpoilers, hovered);
+}
+
 static void drawBodyDocument(QPainter *painter, QTextDocument *doc, const QRect &textRect, const QRectF &clip,
-                             const QStyleOptionViewItem &option, const QModelIndex &index, const ChatView *view)
+                             const QStyleOptionViewItem &option, const QModelIndex &index, const ChatView *view, const ChatModel *model, Snowflake messageId)
 {
     painter->save();
     painter->translate(textRect.topLeft());
@@ -117,7 +132,7 @@ static void drawBodyDocument(QPainter *painter, QTextDocument *doc, const QRect 
     paintCtx.clip = clip;
     paintCtx.palette.setColor(QPalette::Text, bodyTextColor(option, index));
     applyTextSelection(paintCtx, view, doc, index, option.palette);
-    doc->documentLayout()->draw(painter, paintCtx);
+    drawMarkdownDocument(painter, doc, paintCtx, model, view, bodyDocKey(messageId));
 
     painter->restore();
 }
@@ -134,7 +149,7 @@ bool ChatDelegate::paintBodyTextOnly(QPainter *painter, const QStyleOptionViewIt
     drawMentionHighlight(painter, option, index, damage);
     drawHoverHighlight(painter, option, chatView, index.row(), damage);
     drawHighlightFlash(painter, option, chatView, index.row(), damage);
-    drawBodyDocument(painter, doc, textRect, damage.translated(-textRect.topLeft()), option, index, chatView);
+    drawBodyDocument(painter, doc, textRect, damage.translated(-textRect.topLeft()), option, index, chatView, chatModel, msgId);
     return true;
 }
 
@@ -261,6 +276,43 @@ static void paintSpoilerOverlay(QPainter *painter, const QRect &rect, const QFon
     painter->setFont(spoilerFont);
     painter->setPen(Qt::white);
     painter->drawText(rect, Qt::AlignCenter, ChatDelegate::tr("SPOILER"));
+}
+
+static constexpr int ReplyEmojiPx = 16;
+
+static QTextDocument *replyDocument(const ChatModel *model, EmojiTextObject *emoji, Snowflake messageId, const QString &html, const QFont &font)
+{
+    const DocCacheKey key = replyDocKey(messageId);
+    QTextDocument *doc = model->getCachedDocument(key);
+    if (doc && doc->property("sourceHtml").toString() == html && doc->defaultFont() == font)
+        return doc;
+
+    QString smallEmoji = html;
+    smallEmoji.replace(QStringLiteral("width=\"%1\" height=\"%1\"").arg(Core::Markdown::InlineEmojiPx), QStringLiteral("width=\"%1\" height=\"%1\"").arg(ReplyEmojiPx));
+    doc = new QTextDocument;
+    emoji->install(*doc);
+    ChatLayout::setupDocument(*doc, smallEmoji, font, -1);
+    doc->setProperty("sourceHtml", html);
+    model->cacheDocument(key, doc);
+    return doc;
+}
+
+static qreal firstBaseline(const QTextDocument &doc)
+{
+    const QTextBlock block = doc.firstBlock();
+    if (!block.layout() || block.layout()->lineCount() == 0)
+        return 0;
+    const QTextLine line = block.layout()->lineAt(0);
+    return doc.documentLayout()->blockBoundingRect(block).top() + line.y() + line.ascent();
+}
+
+static void paintHiddenEmbed(QPainter *painter, const QStyleOptionViewItem &option, const EmbedData &embed, const QRect &rect)
+{
+    const QPixmap preview = !embed.thumbnail.isNull() ? embed.thumbnail : !embed.videoThumbnail.isNull() ? embed.videoThumbnail : !embed.images.isEmpty() ? embed.images.first().pixmap : QPixmap();
+    painter->fillRect(rect, option.palette.base().color().darker(110));
+    if (!preview.isNull())
+        ChatLayout::drawCroppedPixmap(painter, rect, cachedBlur(preview));
+    paintSpoilerOverlay(painter, rect, option.font);
 }
 
 static GifPlayback::Shown showGif(GifPlayback *gifs, const GifKey &key, const QUrl &animatedUrl, const QRect &rect, ClipFit fit, const Core::FavoriteGifCandidate &favorite)
@@ -514,7 +566,13 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             painter->setPen(replyTextColor);
             int snippetX = textX + authorWidth + 6;
             int snippetWidth = availWidth - authorWidth - 6;
-            if (snippetWidth > 0) {
+            if (snippetWidth > 0 && !replyData.contentHtml.isEmpty()) {
+                QTextDocument *snippetDoc = replyDocument(chatModel, emojiHandler, ctx.messageId, replyData.contentHtml, replyFont);
+                painter->save();
+                painter->translate(snippetX, textY + replyFm.ascent() - firstBaseline(*snippetDoc));
+                MarkdownDecorations::paintElidedLine(painter, *snippetDoc, snippetWidth, replyTextColor);
+                painter->restore();
+            } else if (snippetWidth > 0) {
                 QString snippet = replyData.contentSnippet;
                 snippet.replace('\n', ' ');
                 QString elidedSnippet = replyFm.elidedText(snippet, Qt::ElideRight, snippetWidth);
@@ -581,7 +639,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
         doc->setTextWidth(layout.textRect.width());
     }
 
-    drawBodyDocument(painter, doc, layout.textRect, QRectF(), option, index, chatView);
+    drawBodyDocument(painter, doc, layout.textRect, QRectF(), option, index, chatView, chatModel, msgId);
 
     painter->restore();
     painter->save();
@@ -719,6 +777,11 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
         const auto &embedLayout = layout.embedLayouts[embedIdx];
         const auto &embed = embeds[embedIdx];
 
+        if (chatModel->isEmbedHidden(ctx.messageId, embedIdx, embed)) {
+            paintHiddenEmbed(painter, option, embed, ChatLayout::embedShownRect(embed, embedLayout));
+            continue;
+        }
+
         if (embed.type == EmbedType::Gifv || embed.type == EmbedType::Image) {
             if (!embedLayout.imagesRect.isNull() && !embed.thumbnail.isNull()) {
                 const bool loopsVideo = embed.type == EmbedType::Gifv;
@@ -813,10 +876,8 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             QTextDocument *titleDoc = chatModel->getCachedDocument(titleKey);
             if (!titleDoc) {
                 titleDoc = new QTextDocument;
-                titleDoc->setDefaultFont(titleFont);
-                titleDoc->setTextWidth(embedLayout.titleRect.width());
                 emojiHandler->install(*titleDoc);
-                titleDoc->setHtml(titleHtml);
+                ChatLayout::setupEmbedDocument(*titleDoc, titleHtml, titleFont, embedLayout.titleRect.width());
                 chatModel->cacheDocument(titleKey, titleDoc);
             } else if (int(titleDoc->textWidth()) != embedLayout.titleRect.width()) {
                 titleDoc->setTextWidth(embedLayout.titleRect.width());
@@ -826,7 +887,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             painter->translate(embedLayout.titleRect.topLeft());
             QAbstractTextDocumentLayout::PaintContext titleCtx;
             titleCtx.palette.setColor(QPalette::Text, titleColor);
-            titleDoc->documentLayout()->draw(painter, titleCtx);
+            drawMarkdownDocument(painter, titleDoc, titleCtx, chatModel, chatView, titleKey);
             painter->restore();
         }
 
@@ -841,10 +902,8 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             QTextDocument *descDoc = chatModel->getCachedDocument(descKey);
             if (!descDoc) {
                 descDoc = new QTextDocument;
-                descDoc->setDefaultFont(descFont);
-                descDoc->setTextWidth(embedLayout.descriptionRect.width());
                 emojiHandler->install(*descDoc);
-                descDoc->setHtml(descHtml);
+                ChatLayout::setupEmbedDocument(*descDoc, descHtml, descFont, embedLayout.descriptionRect.width());
                 chatModel->cacheDocument(descKey, descDoc);
             } else if (int(descDoc->textWidth()) != embedLayout.descriptionRect.width()) {
                 descDoc->setTextWidth(embedLayout.descriptionRect.width());
@@ -854,7 +913,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             painter->translate(embedLayout.descriptionRect.topLeft());
             QAbstractTextDocumentLayout::PaintContext descCtx;
             descCtx.palette.setColor(QPalette::Text, option.palette.text().color());
-            descDoc->documentLayout()->draw(painter, descCtx);
+            drawMarkdownDocument(painter, descDoc, descCtx, chatModel, chatView, descKey);
             painter->restore();
         }
 
@@ -874,10 +933,8 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             QTextDocument *nameDoc = chatModel->getCachedDocument(nameKey);
             if (!nameDoc) {
                 nameDoc = new QTextDocument;
-                nameDoc->setDefaultFont(fieldNameFont);
-                nameDoc->setTextWidth(fieldLayout.nameRect.width());
                 emojiHandler->install(*nameDoc);
-                nameDoc->setHtml(nameHtml);
+                ChatLayout::setupEmbedDocument(*nameDoc, nameHtml, fieldNameFont, fieldLayout.nameRect.width());
                 chatModel->cacheDocument(nameKey, nameDoc);
             } else if (int(nameDoc->textWidth()) != fieldLayout.nameRect.width()) {
                 nameDoc->setTextWidth(fieldLayout.nameRect.width());
@@ -887,7 +944,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             painter->translate(fieldLayout.nameRect.topLeft());
             QAbstractTextDocumentLayout::PaintContext nameCtx;
             nameCtx.palette.setColor(QPalette::Text, option.palette.text().color());
-            nameDoc->documentLayout()->draw(painter, nameCtx);
+            drawMarkdownDocument(painter, nameDoc, nameCtx, chatModel, chatView, nameKey);
             painter->restore();
 
             QString valueHtml = !field.valueParsed.isEmpty() ? field.valueParsed : field.value;
@@ -895,10 +952,8 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             QTextDocument *valueDoc = chatModel->getCachedDocument(valueKey);
             if (!valueDoc) {
                 valueDoc = new QTextDocument;
-                valueDoc->setDefaultFont(option.font);
-                valueDoc->setTextWidth(fieldLayout.valueRect.width());
                 emojiHandler->install(*valueDoc);
-                valueDoc->setHtml(valueHtml);
+                ChatLayout::setupEmbedDocument(*valueDoc, valueHtml, option.font, fieldLayout.valueRect.width());
                 chatModel->cacheDocument(valueKey, valueDoc);
             } else if (int(valueDoc->textWidth()) != fieldLayout.valueRect.width()) {
                 valueDoc->setTextWidth(fieldLayout.valueRect.width());
@@ -908,7 +963,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             painter->translate(fieldLayout.valueRect.topLeft());
             QAbstractTextDocumentLayout::PaintContext valueCtx;
             valueCtx.palette.setColor(QPalette::Text, option.palette.text().color().darker(110));
-            valueDoc->documentLayout()->draw(painter, valueCtx);
+            drawMarkdownDocument(painter, valueDoc, valueCtx, chatModel, chatView, valueKey);
             painter->restore();
         }
 

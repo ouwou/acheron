@@ -51,6 +51,7 @@ private slots:
     void theHeaderNamesTodayYesterdayAndOlderDays();
     void theHeaderGoesByCalendarDayNotByHours();
     void theFullTimeHasTheLongDateAndTheShortTime();
+    void dateAndTimeAreJoinedTheLanguagesWay();
     void theAccountsLanguageWinsOnlyWhenItIsNotTheSystems();
 };
 
@@ -114,7 +115,7 @@ void TestMessageTimeFormat::theHeaderNamesTodayYesterdayAndOlderDays()
 
     QCOMPARE(format.headerTime(at(12, 10, 9, 5), now), QStringLiteral("09:05"));
     QCOMPARE(format.headerTime(at(12, 9, 23, 59), now), QStringLiteral("Yesterday at 23:59"));
-    QCOMPARE(format.headerTime(at(12, 8, 15, 45), now), Germany.toString(QDate(2026, 12, 8), QLocale::ShortFormat) + QStringLiteral(" 15:45"));
+    QCOMPARE(format.headerTime(at(12, 8, 15, 45), now), Germany.toString(QDate(2026, 12, 8), QLocale::ShortFormat) + QStringLiteral(", 15:45"));
     QCOMPARE(format.headerTime(at(12, 11, 8, 0), now), QStringLiteral("Tomorrow at 08:00"));
     QCOMPARE(format.headerTime(at(12, 14, 8, 0), now), Germany.toString(QDate(2026, 12, 14), QLocale::ShortFormat));
 }
@@ -124,7 +125,7 @@ void TestMessageTimeFormat::theHeaderGoesByCalendarDayNotByHours()
     const MessageTimeFormat format(Germany, TimestampHourCycle::Auto);
     QCOMPARE(format.headerTime(at(12, 9, 23, 59, 59), at(12, 10, 0, 0, 1)), QStringLiteral("Yesterday at 23:59"));
     QCOMPARE(format.headerTime(at(12, 10, 0, 0, 1), at(12, 10, 23, 59, 59)), QStringLiteral("00:00"));
-    QCOMPARE(format.headerTime(at(12, 8, 23, 59), at(12, 10, 0, 1)), Germany.toString(QDate(2026, 12, 8), QLocale::ShortFormat) + QStringLiteral(" 23:59"));
+    QCOMPARE(format.headerTime(at(12, 8, 23, 59), at(12, 10, 0, 1)), Germany.toString(QDate(2026, 12, 8), QLocale::ShortFormat) + QStringLiteral(", 23:59"));
 }
 
 void TestMessageTimeFormat::theFullTimeHasTheLongDateAndTheShortTime()
@@ -132,6 +133,20 @@ void TestMessageTimeFormat::theFullTimeHasTheLongDateAndTheShortTime()
     const MessageTimeFormat format(UnitedStates, TimestampHourCycle::H23);
     QCOMPARE(format.fullDateTime(at(12, 10, 15, 45, 12)), UnitedStates.toString(QDate(2026, 12, 10), QLocale::LongFormat) + QStringLiteral(" at 15:45"));
     QVERIFY(format.fullDateTime(at(12, 10, 15, 45)).startsWith(QStringLiteral("Thursday, December 10, 2026")));
+}
+
+void TestMessageTimeFormat::dateAndTimeAreJoinedTheLanguagesWay()
+{
+    const QDateTime time = at(11, 14, 22, 13, 20);
+    const MessageTimeFormat english(UnitedStates, TimestampHourCycle::H23);
+    QCOMPARE(english.markdownTimestamp(time, QStringLiteral("s")), UnitedStates.toString(time.date(), QLocale::ShortFormat) + QStringLiteral(", 22:13"));
+    QCOMPARE(english.markdownTimestamp(time, QStringLiteral("S")), UnitedStates.toString(time.date(), QLocale::ShortFormat) + QStringLiteral(", 22:13:20"));
+    QCOMPARE(english.markdownTimestamp(time, QStringLiteral("f")), QStringLiteral("November 14, 2026 at 22:13"));
+
+    const MessageTimeFormat german(Germany, TimestampHourCycle::Auto);
+    QCOMPARE(german.markdownTimestamp(time, QStringLiteral("f")), QStringLiteral("14. November 2026 um 22:13"));
+    const QLocale france(QLocale::French, QLocale::France);
+    QCOMPARE(MessageTimeFormat(france, TimestampHourCycle::Auto).markdownTimestamp(time, QStringLiteral("s")), france.toString(time.date(), QLocale::ShortFormat) + QStringLiteral(" 22:13"));
 }
 
 void TestMessageTimeFormat::theAccountsLanguageWinsOnlyWhenItIsNotTheSystems()

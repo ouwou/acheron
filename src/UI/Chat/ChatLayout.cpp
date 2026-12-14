@@ -1,18 +1,23 @@
 #include "ChatLayout.hpp"
 
+#include "UI/Chat/MarkdownDecorations.hpp"
 #include "UI/Chat/VideoControls.hpp"
 
+#include "Core/Markdown/Parser.hpp"
 #include "Core/Theme/Fonts.hpp"
 #include "Core/Theme/Icons.hpp"
 #include "Core/Theme/Manager.hpp"
 #include "Core/Theme/Tokens.hpp"
 
 #include <QCoreApplication>
+#include <QFontInfo>
 #include <QPainter>
 #include <QGraphicsBlurEffect>
 #include <QGraphicsScene>
 #include <QGraphicsPixmapItem>
 #include <QTextBlock>
+#include <QTextCursor>
+#include <QTextFrame>
 #include <QUrl>
 
 namespace Acheron {
@@ -24,51 +29,79 @@ QRect dateSeparatorRectForRow(const QRect &rowRect)
     return QRect(rowRect.left(), rowRect.top(), rowRect.width(), separatorHeight());
 }
 
-QString richTextStyleSheet()
+static QString fontSizeCss(const QFont &font, qreal scale)
+{
+    if (font.pointSizeF() > 0)
+        return QStringLiteral("font-size: %1pt;").arg(font.pointSizeF() * scale);
+    return QStringLiteral("font-size: %1px;").arg(qRound(font.pixelSize() * scale));
+}
+
+static QColor mixed(const QColor &from, const QColor &to, qreal amount)
+{
+    return QColor::fromRgbF(from.redF() + (to.redF() - from.redF()) * amount, from.greenF() + (to.greenF() - from.greenF()) * amount, from.blueF() + (to.blueF() - from.blueF()) * amount);
+}
+
+static QString rgbaCss(const QColor &color)
+{
+    return QStringLiteral("rgba(%1, %2, %3, %4)").arg(color.red()).arg(color.green()).arg(color.blue()).arg(QString::number(color.alphaF(), 'f', 3));
+}
+
+QString richTextStyleSheet(const QFont &font)
 {
     using Core::Theme::Manager;
     using Core::Theme::Token;
+    using namespace MarkdownDecorations;
     const QColor link = Manager::instance().color(Token::LinkText);
     const QColor mentionText = Manager::instance().color(Token::MentionText);
     const QColor mentionBg = Manager::instance().color(Token::MentionBg);
-    const QString mentionBgRgba = QStringLiteral("rgba(%1, %2, %3, %4)")
-                                          .arg(mentionBg.red())
-                                          .arg(mentionBg.green())
-                                          .arg(mentionBg.blue())
-                                          .arg(QString::number(mentionBg.alphaF(), 'f', 3));
+    QColor timestampBg = Manager::instance().color(Token::PlaceholderText);
+    timestampBg.setAlphaF(0.2f);
+    const QString codeBg = Manager::instance().color(Token::CodeBg).name(QColor::HexRgb);
     const QFont codeFont = Manager::instance().font(Core::Theme::FontRole::Code);
-    QString code = QStringLiteral("code { font-family: '%1';").arg(codeFont.family());
-    if (codeFont.pointSizeF() > 0)
-        code += QStringLiteral(" font-size: %1pt;").arg(codeFont.pointSizeF());
-    code += QStringLiteral(" }");
+    // the code font's size goes with the message font, smaller or larger text has its code in proportion
+    const qreal codeScale = QFontInfo(font).pointSizeF() / QFontInfo(Manager::instance().font(Core::Theme::FontRole::Message)).pointSizeF();
+    const auto codeSizeCss = [&](qreal textScale) { return fontSizeCss(codeFont, codeScale * textScale); };
+    const QString codeFontCss = QStringLiteral("font-family: '%1'; %2").arg(codeFont.family(), codeSizeCss(1.0));
 
-    return QStringLiteral("a { color: %1; } "
-                          ".mention { color: %2; background-color: %3; text-decoration: none; } ")
-                   .arg(link.name(QColor::HexRgb))
-                   .arg(mentionText.name(QColor::HexRgb))
-                   .arg(mentionBgRgba) +
-           code;
+    const QString subtleText = mixed(Manager::instance().color(Token::PrimaryText), Manager::instance().color(Token::PlaceholderText), 0.5).name(QColor::HexRgb);
+
+    // css/44141.css, where a rem is the message font's size
+    const qreal rem = QFontInfo(font).pixelSize();
+    const auto scaled = [rem](int officialPx) { return QString::number(qRound(officialPx * rem / 16)) + QLatin1String("px"); };
+    const QString heading = QStringLiteral("font-weight: bold; margin: %1 0px %2 0px; ").arg(scaled(16), scaled(8));
+
+    // only the link's own underline goes away, not that of the text it is in
+    return QStringLiteral("a { color: %1; text-decoration: none; } "
+                          "u a { text-decoration: underline; } s a { text-decoration: line-through; } u s a, s u a { text-decoration: underline line-through; } "
+                          ".mention { color: %2; background-color: %3; } ")
+                   .arg(link.name(QColor::HexRgb), mentionText.name(QColor::HexRgb), rgbaCss(mentionBg)) +
+           QStringLiteral("code { %1 background-color: %2; } ").arg(codeFontCss, codeBg) +
+           QStringLiteral("span.timestamp { background-color: %1; } ").arg(rgbaCss(timestampBg)) +
+           QStringLiteral("p.codeblock { %1 white-space: pre-wrap; margin: %2px %3px %4px %3px; } ").arg(codeFontCss).arg(CodeBlockPadding + CodeBlockGapAbove).arg(CodeBlockPadding).arg(CodeBlockPadding + CodeBlockGapBelow) +
+           QStringLiteral("blockquote { color: %1; margin: %2 0px %2 %3px; } p.quoteline, p.paragraph { margin: 0px; } ").arg(subtleText, scaled(4)).arg(QuoteIndent) +
+           QStringLiteral("ul, ol { margin-top: %1; margin-bottom: 0px; } ul { margin-left: %2; } li { margin-bottom: %1; } ").arg(scaled(4), scaled(16)) +
+           QStringLiteral("ul ul, ol ul { list-style-type: circle; } ul.numbered { list-style-type: none; } ") +
+           QStringLiteral("p.h1 { %1 %2 } p.h1 code { %3 } ").arg(fontSizeCss(font, 1.5), heading, codeSizeCss(1.5)) +
+           QStringLiteral("p.h2 { %1 %2 } p.h2 code { %3 } ").arg(fontSizeCss(font, 1.25), heading, codeSizeCss(1.25)) +
+           QStringLiteral("p.h3 { %1 %2 } ").arg(fontSizeCss(font, 1.0), heading) +
+           QStringLiteral("p.h1.first, p.h2.first { margin-top: %1; } p.h3.first { margin-top: %2; } ").arg(scaled(8), scaled(4)) +
+           QStringLiteral("p.subtext { %1 color: %2; margin: 0px; } p.subtext code { %3 } ").arg(fontSizeCss(font, 0.875), subtleText, codeSizeCss(0.875));
 }
 
-static QString editedMarkerText()
+static QString numberedListStyles(const QFont &font)
 {
-    return QCoreApplication::translate("Acheron::UI::ChatLayout", "(edited)");
+    constexpr int MostDigits = 10;
+    const qreal rem = QFontInfo(font).pixelSize();
+    QString styles;
+    for (int digits = 1; digits <= MostDigits; ++digits) {
+        const int indent = qRound((0.4 + 0.6 * digits) * rem);
+        styles += QStringLiteral("ol.digits%1, ul.digits%1 { margin-left: %2px; } li.digits%1 { text-indent: -%2px; } ").arg(digits).arg(indent);
+    }
+    return styles;
 }
 
-static QString editedMarkerHtml(const QPalette &palette)
+void addIcons(QTextDocument &doc, const QString &htmlContent)
 {
-    return QStringLiteral(R"(<span style="color: %1"> %2</span>)")
-            .arg(palette.text().color().darker(200).name(), editedMarkerText().toHtmlEscaped());
-}
-
-void setupDocument(QTextDocument &doc, const QString &htmlContent, const QFont &font, int textWidth)
-{
-    QString wrapped = QString("<div style=\"white-space: pre-wrap;\">%1</div>")
-                              .arg(htmlContent);
-
-    doc.setDefaultFont(font);
-    doc.setDefaultStyleSheet(richTextStyleSheet());
-
     if (htmlContent.contains(QLatin1String("acheron-icon:view-thread"))) {
         const QColor threadColor = Core::Theme::Manager::instance().color(Core::Theme::Token::LinkText);
         doc.addResource(QTextDocument::ImageResource,
@@ -86,6 +119,7 @@ void setupDocument(QTextDocument &doc, const QString &htmlContent, const QFont &
     if (htmlContent.contains(QLatin1String("acheron-icon:mention-"))) {
         using namespace Core::Theme::Icons;
         static const QList<QPair<QString, QString>> mentionIcons = {
+            { "attachment", Name::Paperclip },
             { "hash", Name::Hash },
             { "chevron", Name::ChevronRight },
             { "message", Name::MessageCircle },
@@ -103,13 +137,56 @@ void setupDocument(QTextDocument &doc, const QString &htmlContent, const QFont &
                 doc.addResource(QTextDocument::ImageResource, QUrl(url), pixmap(icon.second, 14, mentionColor, 2.0));
         }
     }
+}
 
-    doc.setHtml(wrapped);
+// qt leaves out the margins above the first block and below the last
+static void keepOuterMargins(QTextDocument &doc)
+{
+    QTextFrameFormat format = doc.rootFrame()->frameFormat();
+    format.setTopMargin(doc.documentMargin() + doc.firstBlock().blockFormat().topMargin());
+    format.setBottomMargin(doc.documentMargin() + doc.lastBlock().blockFormat().bottomMargin());
+    doc.rootFrame()->setFrameFormat(format);
+}
+
+static void fillDocument(QTextDocument &doc, const QString &html, const QFont &font, int textWidth, qreal margin)
+{
+    doc.setUndoRedoEnabled(false);
+    doc.setDocumentMargin(margin);
+    doc.setDefaultFont(font);
+    const bool hasNumberedList = html.contains(QLatin1String("digits"));
+    doc.setDefaultStyleSheet(richTextStyleSheet(font) + (hasNumberedList ? numberedListStyles(font) : QString()));
+    // the stylesheet's margins indent the lists
+    doc.setIndentWidth(0);
+    QTextOption option = doc.defaultTextOption();
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    doc.setDefaultTextOption(option);
     doc.setTextWidth(textWidth);
-    doc.setDocumentMargin(0);
-    QTextOption opt = doc.defaultTextOption();
-    opt.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    doc.setDefaultTextOption(opt);
+    addIcons(doc, html);
+    doc.setHtml(QStringLiteral("<div style=\"white-space: pre-wrap;\">%1</div>").arg(html));
+    MarkdownDecorations::takeOverDrawing(doc);
+    keepOuterMargins(doc);
+}
+
+void setupEmbedDocument(QTextDocument &doc, const QString &html, const QFont &font, int textWidth)
+{
+    constexpr qreal EmbedTextMargin = 4;
+    fillDocument(doc, html, font, textWidth, EmbedTextMargin);
+}
+
+static QString editedMarkerText()
+{
+    return QCoreApplication::translate("Acheron::UI::ChatLayout", "(edited)");
+}
+
+static QString editedMarkerHtml(const QPalette &palette)
+{
+    return QStringLiteral(R"(<span style="color: %1"> %2</span>)")
+            .arg(palette.text().color().darker(200).name(), editedMarkerText().toHtmlEscaped());
+}
+
+void setupDocument(QTextDocument &doc, const QString &htmlContent, const QFont &font, int textWidth)
+{
+    fillDocument(doc, htmlContent, font, textWidth, 0);
 }
 
 AttachmentGridLayout calculateAttachmentGrid(int count, int maxWidth)
@@ -249,6 +326,12 @@ bool embedIsBareVideo(const EmbedData &embed)
            embed.fields.isEmpty();
 }
 
+QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout)
+{
+    const bool mediaOnly = embed.type == EmbedType::Gifv || embed.type == EmbedType::Image || embedIsBareVideo(embed);
+    return mediaOnly ? layout.imagesRect : layout.embedRect;
+}
+
 static QSize embedVideoDisplaySize(const EmbedData &embed)
 {
     if (!embed.videoThumbnail.isNull())
@@ -342,9 +425,7 @@ EmbedLayout calculateEmbedLayout(const EmbedData &embed, const QFont &font, int 
             titleHeight = int(std::ceil(cached->size().height())) + 4;
         } else {
             QTextDocument titleDoc;
-            titleDoc.setDefaultFont(titleFont);
-            titleDoc.setTextWidth(contentWidth);
-            titleDoc.setHtml(titleHtml);
+            setupEmbedDocument(titleDoc, titleHtml, titleFont, contentWidth);
             titleHeight = int(std::ceil(titleDoc.size().height())) + 4;
         }
         layout.titleRect = QRect(contentLeft, contentTop + currentY, contentWidth, titleHeight);
@@ -362,9 +443,7 @@ EmbedLayout calculateEmbedLayout(const EmbedData &embed, const QFont &font, int 
             descriptionHeight = int(std::ceil(cached->size().height())) + 8;
         } else {
             QTextDocument descDoc;
-            descDoc.setDefaultFont(font);
-            descDoc.setTextWidth(contentWidth);
-            descDoc.setHtml(descHtml);
+            setupEmbedDocument(descDoc, descHtml, font, contentWidth);
             descriptionHeight = int(std::ceil(descDoc.size().height())) + 8;
         }
         layout.descriptionRect =
@@ -399,9 +478,7 @@ EmbedLayout calculateEmbedLayout(const EmbedData &embed, const QFont &font, int 
                 nameHeight = int(std::ceil(cachedName->size().height()));
             } else {
                 QTextDocument nameDoc;
-                nameDoc.setDefaultFont(fieldNameFont);
-                nameDoc.setTextWidth(fldTextWidth);
-                nameDoc.setHtml(nameHtml);
+                setupEmbedDocument(nameDoc, nameHtml, fieldNameFont, fldTextWidth);
                 nameHeight = int(std::ceil(nameDoc.size().height()));
             }
 
@@ -415,9 +492,7 @@ EmbedLayout calculateEmbedLayout(const EmbedData &embed, const QFont &font, int 
                 valueHeight = int(std::ceil(cachedValue->size().height()));
             } else {
                 QTextDocument valueDoc;
-                valueDoc.setDefaultFont(font);
-                valueDoc.setTextWidth(fldTextWidth);
-                valueDoc.setHtml(valueHtml);
+                setupEmbedDocument(valueDoc, valueHtml, font, fldTextWidth);
                 valueHeight = int(std::ceil(valueDoc.size().height()));
             }
             int fieldHeight = nameHeight + 2 + valueHeight;
@@ -955,6 +1030,11 @@ MessageLayout calculateMessageLayout(const LayoutContext &ctx)
             continue;
         const auto &embed = ctx.embeds[ei];
 
+        if (ctx.model && ctx.model->isEmbedHidden(ctx.messageId, ei, embed)) {
+            layout.hitRegions.append({ HitRegion::Kind::EmbedSpoiler, embedShownRect(embed, el), ei });
+            continue;
+        }
+
         if (el.hasThumbnail && !el.thumbnailRect.isNull())
             layout.hitRegions.append({ HitRegion::Kind::EmbedThumbnail, el.thumbnailRect, ei, -1, embed.thumbnailUrl.toString() });
 
@@ -1061,22 +1141,23 @@ void drawCroppedPixmap(QPainter *painter, const QRect &targetRect, const QPixmap
     painter->drawPixmap(targetRect, pixmap, physicalSourceRect);
 }
 
-static QString resolveEmbedAnchor(const ChatModel *model, const DocCacheKey &key,
-                                  const QString &parsedHtml, const QFont &font,
-                                  const QRect &rect, const QPoint &mousePos)
+static std::optional<HitRegion> embedTextHit(const ChatModel *model, const DocCacheKey &key, const QString &parsedHtml, const QFont &font, const QRect &rect, const QPoint &mousePos, int index, int subIndex)
 {
     if (parsedHtml.isEmpty() || !model)
-        return {};
+        return std::nullopt;
     QTextDocument *doc = model->getCachedDocument(key);
     QTextDocument localDoc;
     if (!doc) {
-        localDoc.setDefaultFont(font);
-        localDoc.setTextWidth(rect.width());
-        localDoc.setHtml(parsedHtml);
+        setupEmbedDocument(localDoc, parsedHtml, font, rect.width());
         doc = &localDoc;
     }
-    QPointF localPos = mousePos - rect.topLeft();
-    return doc->documentLayout()->anchorAt(localPos);
+    const QPointF localPos = mousePos - rect.topLeft();
+    if (const auto spoiler = MarkdownDecorations::hiddenSpoilerAt(*doc, localPos, model->revealedTextSpoilers(key)))
+        return HitRegion{ HitRegion::Kind::TextSpoiler, rect, *spoiler, -1, {}, key };
+    const QString link = doc->documentLayout()->anchorAt(localPos);
+    if (link.isEmpty())
+        return std::nullopt;
+    return HitRegion{ HitRegion::Kind::EmbedLink, rect, index, subIndex, link, key, MarkdownDecorations::linkStartAt(*doc, localPos) };
 }
 
 std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &mousePos)
@@ -1094,11 +1175,8 @@ std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &m
                 const auto &embed = ctx.embeds[region.index];
                 QFont titleFont = ctx.font;
                 titleFont.setBold(true);
-                QString link = resolveEmbedAnchor(ctx.model,
-                                                  embedTitleDocKey(ctx.messageId, region.index),
-                                                  embed.titleParsed, titleFont, region.rect, mousePos);
-                if (!link.isEmpty())
-                    return HitRegion{ HitRegion::Kind::EmbedLink, region.rect, region.index, -1, link };
+                if (auto hit = embedTextHit(ctx.model, embedTitleDocKey(ctx.messageId, region.index), embed.titleParsed, titleFont, region.rect, mousePos, region.index, -1))
+                    return hit;
             }
 
             if (region.url.isEmpty())
@@ -1108,11 +1186,8 @@ std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &m
         case HitRegion::Kind::EmbedDescription: {
             if (region.index >= 0 && region.index < ctx.embeds.size()) {
                 const auto &embed = ctx.embeds[region.index];
-                QString link = resolveEmbedAnchor(ctx.model,
-                                                  embedDescDocKey(ctx.messageId, region.index),
-                                                  embed.descriptionParsed, ctx.font, region.rect, mousePos);
-                if (!link.isEmpty())
-                    return HitRegion{ HitRegion::Kind::EmbedLink, region.rect, region.index, -1, link };
+                if (auto hit = embedTextHit(ctx.model, embedDescDocKey(ctx.messageId, region.index), embed.descriptionParsed, ctx.font, region.rect, mousePos, region.index, -1))
+                    return hit;
             }
 
             continue;
@@ -1123,11 +1198,8 @@ std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &m
                 const auto &field = ctx.embeds[region.index].fields[region.subIndex];
                 QFont nameFont = ctx.font;
                 nameFont.setBold(true);
-                QString link = resolveEmbedAnchor(ctx.model,
-                                                  embedFieldNameDocKey(ctx.messageId, region.index, region.subIndex),
-                                                  field.nameParsed, nameFont, region.rect, mousePos);
-                if (!link.isEmpty())
-                    return HitRegion{ HitRegion::Kind::EmbedLink, region.rect, region.index, region.subIndex, link };
+                if (auto hit = embedTextHit(ctx.model, embedFieldNameDocKey(ctx.messageId, region.index, region.subIndex), field.nameParsed, nameFont, region.rect, mousePos, region.index, region.subIndex))
+                    return hit;
             }
             continue;
         }
@@ -1135,11 +1207,8 @@ std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &m
             if (region.index >= 0 && region.index < ctx.embeds.size() &&
                 region.subIndex >= 0 && region.subIndex < ctx.embeds[region.index].fields.size()) {
                 const auto &field = ctx.embeds[region.index].fields[region.subIndex];
-                QString link = resolveEmbedAnchor(ctx.model,
-                                                  embedFieldValueDocKey(ctx.messageId, region.index, region.subIndex),
-                                                  field.valueParsed, ctx.font, region.rect, mousePos);
-                if (!link.isEmpty())
-                    return HitRegion{ HitRegion::Kind::EmbedLink, region.rect, region.index, region.subIndex, link };
+                if (auto hit = embedTextHit(ctx.model, embedFieldValueDocKey(ctx.messageId, region.index, region.subIndex), field.valueParsed, ctx.font, region.rect, mousePos, region.index, region.subIndex))
+                    return hit;
             }
             continue;
         }
@@ -1149,9 +1218,12 @@ std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &m
     }
 
     if (layout.textRect.contains(mousePos) && !ctx.htmlContent.isEmpty() && ctx.model) {
+        if (const auto spoiler = hiddenSpoilerAt(resolved, mousePos))
+            return HitRegion{ HitRegion::Kind::TextSpoiler, layout.textRect, *spoiler, -1, {}, bodyDocKey(ctx.messageId) };
+
         QString link = getLinkAt(resolved, mousePos);
         if (!link.isEmpty())
-            return HitRegion{ HitRegion::Kind::TextLink, layout.textRect, -1, -1, link };
+            return HitRegion{ HitRegion::Kind::TextLink, layout.textRect, -1, -1, link, bodyDocKey(ctx.messageId), linkStartAt(resolved, mousePos) };
 
         if (hitTestCharIndex(resolved, mousePos) >= 0)
             return HitRegion{ HitRegion::Kind::TextCursor, layout.textRect, -1, -1, {} };
@@ -1231,6 +1303,31 @@ int hitTestCharIndex(const ResolvedLayout &resolved, const QPoint &viewportPos)
     return doc->documentLayout()->hitTest(local, Qt::ExactHit);
 }
 
+int textLength(const ResolvedLayout &resolved)
+{
+    QTextDocument localDoc;
+    const QTextDocument *doc = bodyDocument(resolved, localDoc);
+    return doc ? doc->characterCount() - 1 : 0;
+}
+
+QString copiedText(const QTextCursor &selection)
+{
+    QString text;
+    QTextCursor afterCharacter = selection;
+    for (int position = selection.selectionStart(); position < selection.selectionEnd(); ++position) {
+        const QChar character = selection.document()->characterAt(position);
+        if (character == QChar::ObjectReplacementCharacter) {
+            afterCharacter.setPosition(position + 1);
+            text += afterCharacter.charFormat().stringProperty(QTextFormat::ImageAltText);
+        } else if (character == QChar::ParagraphSeparator || character == QChar::LineSeparator) {
+            text += QLatin1Char('\n');
+        } else {
+            text += character;
+        }
+    }
+    return text;
+}
+
 int hitTestCharIndex(const QAbstractItemView *view, const QModelIndex &index, const QPoint &viewportPos)
 {
     if (!view || !index.isValid())
@@ -1264,6 +1361,22 @@ QRectF charRectInDocument(const QTextDocument &doc, int charIndex)
     return QRectF(x1, y, x2 - x1, line.height());
 }
 
+std::optional<int> hiddenSpoilerAt(const ResolvedLayout &resolved, const QPoint &mousePos)
+{
+    QTextDocument localDoc;
+    QTextDocument *doc = bodyDocument(resolved, localDoc);
+    if (!doc)
+        return std::nullopt;
+    return MarkdownDecorations::hiddenSpoilerAt(*doc, mousePos - resolved.layout.textRect.topLeft(), resolved.ctx.model->revealedTextSpoilers(bodyDocKey(resolved.ctx.messageId)));
+}
+
+std::optional<int> linkStartAt(const ResolvedLayout &resolved, const QPoint &mousePos)
+{
+    QTextDocument localDoc;
+    const QTextDocument *doc = bodyDocument(resolved, localDoc);
+    return doc ? MarkdownDecorations::linkStartAt(*doc, mousePos - resolved.layout.textRect.topLeft()) : std::nullopt;
+}
+
 QString getLinkAt(const ResolvedLayout &resolved, const QPoint &mousePos)
 {
     if (!resolved.layout.textRect.contains(mousePos))
@@ -1276,6 +1389,36 @@ QString getLinkAt(const ResolvedLayout &resolved, const QPoint &mousePos)
 
     QPointF localPos = mousePos - resolved.layout.textRect.topLeft();
     return doc->documentLayout()->anchorAt(localPos);
+}
+
+static std::optional<std::pair<DocCacheKey, QPointF>> textUnderMouse(const ResolvedLayout &resolved, const QPoint &mousePos)
+{
+    const Core::Snowflake messageId = resolved.ctx.messageId;
+    for (const HitRegion &region : resolved.layout.hitRegions) {
+        if (!region.rect.contains(mousePos))
+            continue;
+        const QPointF local = mousePos - region.rect.topLeft();
+        if (region.kind == HitRegion::Kind::EmbedTitle)
+            return std::pair(embedTitleDocKey(messageId, region.index), local);
+        if (region.kind == HitRegion::Kind::EmbedDescription)
+            return std::pair(embedDescDocKey(messageId, region.index), local);
+        if (region.kind == HitRegion::Kind::EmbedFieldName)
+            return std::pair(embedFieldNameDocKey(messageId, region.index, region.subIndex), local);
+        if (region.kind == HitRegion::Kind::EmbedFieldValue)
+            return std::pair(embedFieldValueDocKey(messageId, region.index, region.subIndex), local);
+    }
+    if (resolved.layout.textRect.contains(mousePos))
+        return std::pair(bodyDocKey(messageId), QPointF(mousePos - resolved.layout.textRect.topLeft()));
+    return std::nullopt;
+}
+
+QString textTooltipAt(const ResolvedLayout &resolved, const QPoint &mousePos)
+{
+    const auto text = textUnderMouse(resolved, mousePos);
+    const QTextDocument *doc = text && resolved.ctx.model ? resolved.ctx.model->getCachedDocument(text->first) : nullptr;
+    if (!doc || MarkdownDecorations::hiddenSpoilerAt(*doc, text->second, resolved.ctx.model->revealedTextSpoilers(text->first)))
+        return {};
+    return Core::Markdown::tooltipOf(doc->documentLayout()->formatAt(text->second).toCharFormat().toolTip());
 }
 
 std::optional<QRect> editedMarkerRectAt(const ResolvedLayout &resolved, const QPoint &mousePos)

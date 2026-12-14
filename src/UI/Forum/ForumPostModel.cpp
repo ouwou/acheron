@@ -6,11 +6,12 @@
 
 #include "Core/ForumManager.hpp"
 #include "Core/ImageManager.hpp"
-#include "Core/Markdown/Parser.hpp"
+#include "Core/Markdown/Surfaces.hpp"
 #include "Core/Theme/Manager.hpp"
 #include "Discord/CdnUrls.hpp"
 #include "Discord/Entities.hpp"
 #include "UI/Chat/ChatLayout.hpp"
+#include "UI/Chat/MarkdownDecorations.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -18,6 +19,8 @@ namespace UI {
 ForumPostModel::ForumPostModel(Core::ImageManager *imageManager, QObject *parent)
     : QAbstractListModel(parent), imageManager(imageManager)
 {
+    connect(&relativeTimeTimer, &QTimer::timeout, this, &ForumPostModel::refreshRelativeTimes);
+
     if (imageManager)
         connect(imageManager, &Core::ImageManager::imageFetched, this,
                 [this](const QUrl &url, const QSize &size, const QPixmap &) {
@@ -328,20 +331,36 @@ QString ForumPostModel::previewHtml(Snowflake threadId) const
     QString contentHtml;
     const Discord::Message *msg = starterOf(threadId);
     const Discord::Message *visible = msg ? &msg->contentMessage() : nullptr;
-    if (visible && visible->content.hasValue() && !visible->content.get().isEmpty()) {
-        QString content = visible->content.get();
-        content.replace('\n', ' ');
-
-        static Core::Markdown::Parser parser;
-        Core::Markdown::ParseState state;
-        state.isInline = true;
-        state.excludedRules.insert("link");
-        state.excludedRules.insert("url");
-        state.excludedRules.insert("autolink");
-        contentHtml = parser.toHtml(parser.parse(content, state));
-    }
+    if (visible && markdownRenderer)
+        contentHtml = markdownRenderer(visible->content.valueOr(QString()), Core::Markdown::Surfaces::replyPreview({ threadId, visible->webhookId.hasValue(), true }), Core::Markdown::HtmlLayout::OneLine);
     previewContentCache.insert(threadId, contentHtml);
+    if (Core::Markdown::holdsRelativeTimes(contentHtml) && !relativeTimeTimer.isActive())
+        relativeTimeTimer.start(1000);
     return contentHtml;
+}
+
+void ForumPostModel::refreshRelativeTimes()
+{
+    bool found = false;
+    for (auto it = previewContentCache.begin(); it != previewContentCache.end(); ++it) {
+        if (!Core::Markdown::holdsRelativeTimes(it.value()))
+            continue;
+        found = true;
+        const QString current = Core::Markdown::withCurrentRelativeTimes(it.value());
+        if (current == it.value())
+            continue;
+        it.value() = current;
+        previewDocCache.remove(it.key());
+        if (const int row = int(rows.indexOf(it.key())); row >= 0)
+            emit dataChanged(index(row), index(row));
+    }
+    if (!found)
+        relativeTimeTimer.stop();
+}
+
+void ForumPostModel::setMarkdownRenderer(Core::Markdown::RenderFn renderer)
+{
+    markdownRenderer = std::move(renderer);
 }
 
 QColor ForumPostModel::authorColor(Snowflake threadId) const
@@ -366,12 +385,14 @@ QTextDocument *ForumPostModel::previewDocument(Snowflake threadId, const QFont &
 
     doc = new QTextDocument;
     doc->setDefaultFont(font);
-    doc->setDefaultStyleSheet(ChatLayout::richTextStyleSheet());
+    doc->setDefaultStyleSheet(ChatLayout::richTextStyleSheet(font));
     doc->setDocumentMargin(0);
     QTextOption noWrap;
     noWrap.setWrapMode(QTextOption::NoWrap);
     doc->setDefaultTextOption(noWrap);
+    ChatLayout::addIcons(*doc, html);
     doc->setHtml(html);
+    MarkdownDecorations::takeOverDrawing(*doc);
     previewDocCache.insert(threadId, doc);
     return doc;
 }

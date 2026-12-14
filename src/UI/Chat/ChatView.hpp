@@ -8,6 +8,7 @@
 
 #include "ChatLayout.hpp"
 #include "ChatModel.hpp"
+#include "MarkdownDecorations.hpp"
 #include "MessageActionBar.hpp"
 #include "Core/Emoji/EmojiManager.hpp"
 #include "Core/Gifs/FavoriteGifs.hpp"
@@ -77,12 +78,14 @@ public:
     int hoveredRowAtPaint() const { return hoveredRow; }
     int hoveredCharIndexAtPaint() const { return hoveredChar; }
     bool replyBarHoveredAtPaint() const { return hoveredReplyBar; }
+    MarkdownDecorations::Hovered hoveredTextAtPaint(const DocCacheKey &document) const { return hoveredText && hoveredText->first == document ? hoveredText->second : MarkdownDecorations::Hovered(); }
     int hoveredMessageRowAtPaint() const { return hoveredMessage.isValid() ? hoveredMessage.row() : -1; }
     int editingRow() const { return currentEditingIndex.isValid() ? currentEditingIndex.row() : -1; }
 
     void setShowAllTimestamps(bool show);
     [[nodiscard]] bool showsAllTimestamps() const { return showAllTimestamps; }
     void setMessageTimeFormat(const Core::MessageTimeFormat &format);
+    void refreshRelativeTimes();
     [[nodiscard]] const Core::MessageTimeFormat &messageTimeFormat() const { return timeFormat; }
 
     // jump flash
@@ -239,6 +242,7 @@ private:
     QPersistentModelIndex hoveredMessage;
     bool showAllTimestamps = false;
     Core::MessageTimeFormat timeFormat;
+    QTimer relativeTimeTimer;
     std::optional<QPoint> hoverHeldAt;
     Core::Snowflake actionBarMessageId = Core::Snowflake::Invalid;
     Core::Snowflake pendingJumpMessageId = Core::Snowflake::Invalid;
@@ -249,6 +253,7 @@ private:
     int hoveredRow;
     int hoveredChar;
     bool hoveredReplyBar = false;
+    std::optional<std::pair<DocCacheKey, MarkdownDecorations::Hovered>> hoveredText;
 
     ChatCursor selectionAnchor;
     ChatCursor selectionHead;
