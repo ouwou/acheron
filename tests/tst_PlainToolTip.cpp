@@ -1,5 +1,6 @@
 #include "UI/PlainToolTip.hpp"
 
+#include <QGuiApplication>
 #include <QTest>
 #include <QTextDocument>
 
@@ -36,5 +37,13 @@ void TestPlainToolTip::staysEmptyWithoutText()
     QVERIFY(plainToolTip({}).isEmpty());
 }
 
-QTEST_MAIN(TestPlainToolTip)
+int main(int argc, char **argv)
+{
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    QGuiApplication app(argc, argv);
+    TestPlainToolTip test;
+    return QTest::qExec(&test, argc, argv);
+}
+
 #include "tst_PlainToolTip.moc"
