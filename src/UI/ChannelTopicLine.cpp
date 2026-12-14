@@ -6,15 +6,12 @@
 #include <cmath>
 
 #include "Core/Markdown/Parser.hpp"
+#include "UI/Chat/ChatLayout.hpp"
 #include "UI/Chat/MarkdownDecorations.hpp"
 #include "UI/Chat/MessageTextDocument.hpp"
 
 namespace Acheron {
 namespace UI {
-
-namespace {
-constexpr int Unwrapped = -1;
-}
 
 ChannelTopicLine::ChannelTopicLine(Core::ImageManager *images, QWidget *parent)
     : QWidget(parent), images(images)
@@ -45,7 +42,7 @@ void ChannelTopicLine::setTopicHtml(const QString &html, Core::Snowflake forAcco
     document = nullptr;
     if (!html.isEmpty()) {
         document = new MessageTextDocument(images, accountId, this);
-        document->setMessageHtml(html, font(), Unwrapped);
+        document->setMessageHtml(html, font(), ChatLayout::Unwrapped);
         connect(document, &MessageTextDocument::imageLoaded, this, qOverload<>(&QWidget::update));
     }
     setCursor(document ? Qt::PointingHandCursor : Qt::ArrowCursor);

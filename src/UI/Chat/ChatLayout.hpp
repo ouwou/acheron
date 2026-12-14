@@ -337,8 +337,19 @@ int calculateEmbedsHeight(const QList<EmbedData> &embeds, const QFont &font, int
 
 QRect dateSeparatorRectForRow(const QRect &rowRect);
 
-QString richTextStyleSheet(const QFont &font);
-void addIcons(QTextDocument &doc, const QString &htmlContent);
+struct EmbedText
+{
+    DocCacheKey key;
+    QString html;
+    QFont font;
+};
+
+[[nodiscard]] EmbedText embedTitle(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, const QFont &font);
+[[nodiscard]] EmbedText embedDescription(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, const QFont &font);
+[[nodiscard]] EmbedText embedFieldName(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, int fieldIndex, const QFont &font);
+[[nodiscard]] EmbedText embedFieldValue(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, int fieldIndex, const QFont &font);
+
+inline constexpr int Unwrapped = -1;
 void setupEmbedDocument(QTextDocument &doc, const QString &html, const QFont &font, int textWidth);
 void setupDocument(QTextDocument &doc, const QString &htmlContent, const QFont &font,
                    int textWidth);
@@ -350,10 +361,6 @@ int hitTestCharIndex(const ResolvedLayout &resolved, const QPoint &viewportPos);
 int textLength(const ResolvedLayout &resolved);
 // emoji are copied by name
 QString copiedText(const QTextCursor &selection);
-QString getLinkAt(const ResolvedLayout &resolved, const QPoint &mousePos);
-std::optional<int> hiddenSpoilerAt(const ResolvedLayout &resolved, const QPoint &mousePos);
-std::optional<int> linkStartAt(const ResolvedLayout &resolved, const QPoint &mousePos);
-// what the official client shows over a link, a timestamp or an emoji
 QString textTooltipAt(const ResolvedLayout &resolved, const QPoint &mousePos);
 std::optional<QRect> editedMarkerRectAt(const ResolvedLayout &resolved, const QPoint &mousePos);
 int hitTestCharIndex(const QAbstractItemView *view, const QModelIndex &index, const QPoint &viewportPos);

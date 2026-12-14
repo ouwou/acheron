@@ -1281,7 +1281,6 @@ static Markdown::ChannelLinkPart channelLinkPart(const Discord::Channel &channel
     return { icon, name };
 }
 
-// 605275.js F and k
 QList<Markdown::ChannelLinkPart> ClientInstance::channelLinkParts(const Markdown::ChannelLinkRef &ref)
 {
     using Part = Markdown::ChannelLinkPart;

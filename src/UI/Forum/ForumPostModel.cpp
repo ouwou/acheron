@@ -2,7 +2,6 @@
 
 #include <QPixmap>
 #include <QTextDocument>
-#include <QTextOption>
 
 #include "Core/ForumManager.hpp"
 #include "Core/ImageManager.hpp"
@@ -11,7 +10,7 @@
 #include "Discord/CdnUrls.hpp"
 #include "Discord/Entities.hpp"
 #include "UI/Chat/ChatLayout.hpp"
-#include "UI/Chat/MarkdownDecorations.hpp"
+#include "UI/Chat/MessageTextDocument.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -36,6 +35,11 @@ ForumPostModel::ForumPostModel(Core::ImageManager *imageManager, QObject *parent
                     } else if (size == QSize(kTagEmojiPx, kTagEmojiPx) && isTagEmojiUrl(url)) {
                         if (!rows.isEmpty())
                             emit dataChanged(index(0), index(rows.size() - 1), { TagsRole });
+                    } else if (Discord::Cdn::isEmojiUrl(url)) {
+                        const QString source = url.toString(QUrl::RemoveQuery);
+                        for (int row = 0; row < rows.size(); row++)
+                            if (previewContentCache.value(rows[row]).contains(source))
+                                emit dataChanged(index(row), index(row));
                     }
                 });
 
@@ -331,8 +335,9 @@ QString ForumPostModel::previewHtml(Snowflake threadId) const
     QString contentHtml;
     const Discord::Message *msg = starterOf(threadId);
     const Discord::Message *visible = msg ? &msg->contentMessage() : nullptr;
+    // the official client always shows headings and lists in a post's first message
     if (visible && markdownRenderer)
-        contentHtml = markdownRenderer(visible->content.valueOr(QString()), Core::Markdown::Surfaces::replyPreview({ threadId, visible->webhookId.hasValue(), true }), Core::Markdown::HtmlLayout::OneLine);
+        contentHtml = markdownRenderer(visible->content.valueOr(QString()), Core::Markdown::Surfaces::replyPreview({ .channelId = threadId, .fromWebhook = visible->webhookId.hasValue(), .headingsAndLists = true }), Core::Markdown::HtmlLayout::OneLine);
     previewContentCache.insert(threadId, contentHtml);
     if (Core::Markdown::holdsRelativeTimes(contentHtml) && !relativeTimeTimer.isActive())
         relativeTimeTimer.start(1000);
@@ -375,24 +380,16 @@ QColor ForumPostModel::authorColor(Snowflake threadId) const
 
 QTextDocument *ForumPostModel::previewDocument(Snowflake threadId, const QFont &font) const
 {
-    QTextDocument *doc = previewDocCache.object(threadId);
-    if (doc && doc->defaultFont() == font)
-        return doc;
+    QTextDocument *cached = previewDocCache.object(threadId);
+    if (cached && cached->defaultFont() == font)
+        return cached;
 
     const QString html = previewHtml(threadId);
     if (html.isEmpty())
         return nullptr;
 
-    doc = new QTextDocument;
-    doc->setDefaultFont(font);
-    doc->setDefaultStyleSheet(ChatLayout::richTextStyleSheet(font));
-    doc->setDocumentMargin(0);
-    QTextOption noWrap;
-    noWrap.setWrapMode(QTextOption::NoWrap);
-    doc->setDefaultTextOption(noWrap);
-    ChatLayout::addIcons(*doc, html);
-    doc->setHtml(html);
-    MarkdownDecorations::takeOverDrawing(*doc);
+    auto *doc = new MessageTextDocument(imageManager, accountId);
+    doc->setMessageHtml(html, font, ChatLayout::Unwrapped);
     previewDocCache.insert(threadId, doc);
     return doc;
 }

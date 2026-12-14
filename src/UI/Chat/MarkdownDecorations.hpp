@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QAbstractTextDocumentLayout>
+#include <QColor>
 #include <QPointF>
 #include <QSet>
 
@@ -35,6 +36,9 @@ struct Hovered
 
 [[nodiscard]] std::optional<int> hiddenSpoilerAt(const QTextDocument &doc, const QPointF &pos, const QSet<int> &revealed);
 [[nodiscard]] std::optional<int> linkStartAt(const QTextDocument &doc, const QPointF &pos);
+[[nodiscard]] QString tooltipAt(const QTextDocument &doc, const QPointF &pos, const QSet<int> &revealedSpoilers);
+[[nodiscard]] qreal firstBaseline(const QTextDocument &doc);
+[[nodiscard]] QColor mixed(const QColor &from, const QColor &to, qreal amount);
 
 // the painter in document coordinates, behind before the layout draws and over after
 void paintBehindText(QPainter *painter, const QTextDocument &doc, const QSet<int> &revealedSpoilers, const Hovered &hovered = {});

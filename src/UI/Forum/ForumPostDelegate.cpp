@@ -213,7 +213,7 @@ void ForumPostDelegate::paint(QPainter *p, const QStyleOptionViewItem &option,
     QTextDocument *doc = model ? model->previewDocument(threadId, option.font) : nullptr;
     if (doc && px < right) {
         p->save();
-        p->translate(px, y);
+        p->translate(px, previewBaseline - MarkdownDecorations::firstBaseline(*doc));
         MarkdownDecorations::paintElidedLine(p, *doc, right - px, content);
         p->restore();
     }

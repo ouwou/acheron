@@ -11,10 +11,10 @@
 #include <cmath>
 #include <utility>
 
-#include "Core/Markdown/Parser.hpp"
 #include "UI/Chat/ChatLayout.hpp"
 #include "UI/Chat/MarkdownDecorations.hpp"
 #include "UI/Chat/MessageTextDocument.hpp"
+#include "UI/PlainToolTip.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -114,10 +114,7 @@ bool MessageTextBrowser::viewportEvent(QEvent *event)
         setHovered({});
     if (event->type() == QEvent::ToolTip) {
         const auto *help = static_cast<QHelpEvent *>(event);
-        const QPointF pos = help->pos() + scrollOffset();
-        const QString title = document()->documentLayout()->formatAt(pos).toCharFormat().toolTip();
-        const bool hidden = MarkdownDecorations::hiddenSpoilerAt(*document(), pos, revealedSpoilers).has_value();
-        QToolTip::showText(help->globalPos(), hidden ? QString() : Core::Markdown::tooltipOf(title), viewport());
+        QToolTip::showText(help->globalPos(), plainToolTip(MarkdownDecorations::tooltipAt(*document(), help->pos() + scrollOffset(), revealedSpoilers)), viewport());
         return true;
     }
     return QTextBrowser::viewportEvent(event);

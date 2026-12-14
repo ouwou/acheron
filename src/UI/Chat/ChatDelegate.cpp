@@ -19,10 +19,9 @@
 #include "UI/Chat/VideoControls.hpp"
 
 #include <QCache>
-#include <QTextBlock>
-#include <QTextLayout>
 
 #include <algorithm>
+#include <functional>
 
 namespace Acheron {
 namespace UI {
@@ -278,32 +277,37 @@ static void paintSpoilerOverlay(QPainter *painter, const QRect &rect, const QFon
     painter->drawText(rect, Qt::AlignCenter, ChatDelegate::tr("SPOILER"));
 }
 
-static constexpr int ReplyEmojiPx = 16;
-
-static QTextDocument *replyDocument(const ChatModel *model, EmojiTextObject *emoji, Snowflake messageId, const QString &html, const QFont &font)
+static QTextDocument *cachedDocument(const ChatModel *model, EmojiTextObject *emoji, const DocCacheKey &key, int width, const std::function<void(QTextDocument &)> &fill)
 {
-    const DocCacheKey key = replyDocKey(messageId);
     QTextDocument *doc = model->getCachedDocument(key);
-    if (doc && doc->property("sourceHtml").toString() == html && doc->defaultFont() == font)
-        return doc;
-
-    QString smallEmoji = html;
-    smallEmoji.replace(QStringLiteral("width=\"%1\" height=\"%1\"").arg(Core::Markdown::InlineEmojiPx), QStringLiteral("width=\"%1\" height=\"%1\"").arg(ReplyEmojiPx));
-    doc = new QTextDocument;
-    emoji->install(*doc);
-    ChatLayout::setupDocument(*doc, smallEmoji, font, -1);
-    doc->setProperty("sourceHtml", html);
-    model->cacheDocument(key, doc);
+    if (!doc) {
+        doc = new QTextDocument;
+        emoji->install(*doc);
+        fill(*doc);
+        model->cacheDocument(key, doc);
+    } else if (int(doc->textWidth()) != width) {
+        doc->setTextWidth(width);
+    }
     return doc;
 }
 
-static qreal firstBaseline(const QTextDocument &doc)
+static QTextDocument *replyDocument(const ChatModel *model, EmojiTextObject *emoji, Snowflake messageId, const QString &html, const QFont &font)
 {
-    const QTextBlock block = doc.firstBlock();
-    if (!block.layout() || block.layout()->lineCount() == 0)
-        return 0;
-    const QTextLine line = block.layout()->lineAt(0);
-    return doc.documentLayout()->blockBoundingRect(block).top() + line.y() + line.ascent();
+    return cachedDocument(model, emoji, replyDocKey(messageId), ChatLayout::Unwrapped, [&](QTextDocument &doc) {
+        const QString size = QStringLiteral("width=\"%1\" height=\"%1\"");
+        ChatLayout::setupDocument(doc, QString(html).replace(size.arg(Core::Markdown::InlineEmojiPx), size.arg(ReplyEmojiPx)), font, ChatLayout::Unwrapped);
+    });
+}
+
+void ChatDelegate::drawEmbedText(QPainter *painter, const ChatLayout::EmbedText &text, const QRect &rect, const QColor &color, const ChatModel *chatModel, const ChatView *chatView) const
+{
+    QTextDocument *doc = cachedDocument(chatModel, emojiHandler, text.key, rect.width(), [&](QTextDocument &fresh) { ChatLayout::setupEmbedDocument(fresh, text.html, text.font, rect.width()); });
+    painter->save();
+    painter->translate(rect.topLeft());
+    QAbstractTextDocumentLayout::PaintContext context;
+    context.palette.setColor(QPalette::Text, color);
+    drawMarkdownDocument(painter, doc, context, chatModel, chatView, text.key);
+    painter->restore();
 }
 
 static void paintHiddenEmbed(QPainter *painter, const QStyleOptionViewItem &option, const EmbedData &embed, const QRect &rect)
@@ -569,7 +573,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             if (snippetWidth > 0 && !replyData.contentHtml.isEmpty()) {
                 QTextDocument *snippetDoc = replyDocument(chatModel, emojiHandler, ctx.messageId, replyData.contentHtml, replyFont);
                 painter->save();
-                painter->translate(snippetX, textY + replyFm.ascent() - firstBaseline(*snippetDoc));
+                painter->translate(snippetX, textY + replyFm.ascent() - MarkdownDecorations::firstBaseline(*snippetDoc));
                 MarkdownDecorations::paintElidedLine(painter, *snippetDoc, snippetWidth, replyTextColor);
                 painter->restore();
             } else if (snippetWidth > 0) {
@@ -628,17 +632,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
     if (ctx.isSystemMessage)
         bodyFont.setItalic(true);
 
-    DocCacheKey bodyKey = bodyDocKey(msgId);
-    QTextDocument *doc = chatModel->getCachedDocument(bodyKey);
-    if (!doc) {
-        doc = new QTextDocument;
-        emojiHandler->install(*doc);
-        ChatLayout::setupDocument(*doc, ctx.htmlContent, bodyFont, layout.textRect.width());
-        chatModel->cacheDocument(bodyKey, doc);
-    } else if (int(doc->textWidth()) != layout.textRect.width()) {
-        doc->setTextWidth(layout.textRect.width());
-    }
-
+    QTextDocument *doc = cachedDocument(chatModel, emojiHandler, bodyDocKey(msgId), layout.textRect.width(), [&](QTextDocument &fresh) { ChatLayout::setupDocument(fresh, ctx.htmlContent, bodyFont, layout.textRect.width()); });
     drawBodyDocument(painter, doc, layout.textRect, QRectF(), option, index, chatView, chatModel, msgId);
 
     painter->restore();
@@ -863,108 +857,18 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
             painter->drawText(authorX, textY, embed.authorName);
         }
 
-        if (!embed.title.isEmpty() && !embedLayout.titleRect.isNull()) {
-            QFont titleFont = option.font;
-            titleFont.setBold(true);
-            painter->setFont(titleFont);
-            QColor titleColor = !embed.url.isEmpty() ? option.palette.link().color()
-                                                     : option.palette.text().color();
-            painter->setPen(titleColor);
+        const QColor textColor = option.palette.text().color();
+        if (!embed.title.isEmpty() && !embedLayout.titleRect.isNull())
+            drawEmbedText(painter, ChatLayout::embedTitle(embed, msgId, embedIdx, option.font), embedLayout.titleRect, embed.url.isEmpty() ? textColor : option.palette.link().color(), chatModel, chatView);
 
-            QString titleHtml = !embed.titleParsed.isEmpty() ? embed.titleParsed : embed.title;
-            DocCacheKey titleKey = embedTitleDocKey(msgId, embedIdx);
-            QTextDocument *titleDoc = chatModel->getCachedDocument(titleKey);
-            if (!titleDoc) {
-                titleDoc = new QTextDocument;
-                emojiHandler->install(*titleDoc);
-                ChatLayout::setupEmbedDocument(*titleDoc, titleHtml, titleFont, embedLayout.titleRect.width());
-                chatModel->cacheDocument(titleKey, titleDoc);
-            } else if (int(titleDoc->textWidth()) != embedLayout.titleRect.width()) {
-                titleDoc->setTextWidth(embedLayout.titleRect.width());
-            }
-
-            painter->save();
-            painter->translate(embedLayout.titleRect.topLeft());
-            QAbstractTextDocumentLayout::PaintContext titleCtx;
-            titleCtx.palette.setColor(QPalette::Text, titleColor);
-            drawMarkdownDocument(painter, titleDoc, titleCtx, chatModel, chatView, titleKey);
-            painter->restore();
-        }
-
-        if (!embed.description.isEmpty() && !embedLayout.descriptionRect.isNull()) {
-            QFont descFont = option.font;
-            painter->setFont(descFont);
-            painter->setPen(option.palette.text().color());
-
-            QString descHtml = !embed.descriptionParsed.isEmpty() ? embed.descriptionParsed
-                                                                  : embed.description;
-            DocCacheKey descKey = embedDescDocKey(msgId, embedIdx);
-            QTextDocument *descDoc = chatModel->getCachedDocument(descKey);
-            if (!descDoc) {
-                descDoc = new QTextDocument;
-                emojiHandler->install(*descDoc);
-                ChatLayout::setupEmbedDocument(*descDoc, descHtml, descFont, embedLayout.descriptionRect.width());
-                chatModel->cacheDocument(descKey, descDoc);
-            } else if (int(descDoc->textWidth()) != embedLayout.descriptionRect.width()) {
-                descDoc->setTextWidth(embedLayout.descriptionRect.width());
-            }
-
-            painter->save();
-            painter->translate(embedLayout.descriptionRect.topLeft());
-            QAbstractTextDocumentLayout::PaintContext descCtx;
-            descCtx.palette.setColor(QPalette::Text, option.palette.text().color());
-            drawMarkdownDocument(painter, descDoc, descCtx, chatModel, chatView, descKey);
-            painter->restore();
-        }
-
-        QFont fieldNameFont = option.font;
-        fieldNameFont.setBold(true);
-        QFontMetrics fieldNameFm(fieldNameFont);
+        if (!embed.description.isEmpty() && !embedLayout.descriptionRect.isNull())
+            drawEmbedText(painter, ChatLayout::embedDescription(embed, msgId, embedIdx, option.font), embedLayout.descriptionRect, textColor, chatModel, chatView);
 
         for (const auto &fieldLayout : embedLayout.fieldLayouts) {
             if (fieldLayout.fieldIndex >= embed.fields.size())
                 continue;
-
-            const auto &field = embed.fields[fieldLayout.fieldIndex];
-            int fi = fieldLayout.fieldIndex;
-
-            QString nameHtml = !field.nameParsed.isEmpty() ? field.nameParsed : field.name;
-            DocCacheKey nameKey = embedFieldNameDocKey(msgId, embedIdx, fi);
-            QTextDocument *nameDoc = chatModel->getCachedDocument(nameKey);
-            if (!nameDoc) {
-                nameDoc = new QTextDocument;
-                emojiHandler->install(*nameDoc);
-                ChatLayout::setupEmbedDocument(*nameDoc, nameHtml, fieldNameFont, fieldLayout.nameRect.width());
-                chatModel->cacheDocument(nameKey, nameDoc);
-            } else if (int(nameDoc->textWidth()) != fieldLayout.nameRect.width()) {
-                nameDoc->setTextWidth(fieldLayout.nameRect.width());
-            }
-
-            painter->save();
-            painter->translate(fieldLayout.nameRect.topLeft());
-            QAbstractTextDocumentLayout::PaintContext nameCtx;
-            nameCtx.palette.setColor(QPalette::Text, option.palette.text().color());
-            drawMarkdownDocument(painter, nameDoc, nameCtx, chatModel, chatView, nameKey);
-            painter->restore();
-
-            QString valueHtml = !field.valueParsed.isEmpty() ? field.valueParsed : field.value;
-            DocCacheKey valueKey = embedFieldValueDocKey(msgId, embedIdx, fi);
-            QTextDocument *valueDoc = chatModel->getCachedDocument(valueKey);
-            if (!valueDoc) {
-                valueDoc = new QTextDocument;
-                emojiHandler->install(*valueDoc);
-                ChatLayout::setupEmbedDocument(*valueDoc, valueHtml, option.font, fieldLayout.valueRect.width());
-                chatModel->cacheDocument(valueKey, valueDoc);
-            } else if (int(valueDoc->textWidth()) != fieldLayout.valueRect.width()) {
-                valueDoc->setTextWidth(fieldLayout.valueRect.width());
-            }
-
-            painter->save();
-            painter->translate(fieldLayout.valueRect.topLeft());
-            QAbstractTextDocumentLayout::PaintContext valueCtx;
-            valueCtx.palette.setColor(QPalette::Text, option.palette.text().color().darker(110));
-            drawMarkdownDocument(painter, valueDoc, valueCtx, chatModel, chatView, valueKey);
-            painter->restore();
+            drawEmbedText(painter, ChatLayout::embedFieldName(embed, msgId, embedIdx, fieldLayout.fieldIndex, option.font), fieldLayout.nameRect, textColor, chatModel, chatView);
+            drawEmbedText(painter, ChatLayout::embedFieldValue(embed, msgId, embedIdx, fieldLayout.fieldIndex, option.font), fieldLayout.valueRect, textColor.darker(110), chatModel, chatView);
         }
 
         if (!embed.images.isEmpty()) {
@@ -992,6 +896,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                     drawGifAccessories(painter, imgLayout.rect, gif.badge, gif.star, option.font);
                 } else {
                     painter->fillRect(imgLayout.rect, QColor(60, 60, 60));
+                    painter->setFont(option.font);
                     painter->setPen(option.palette.text().color());
                     painter->drawText(imgLayout.rect, Qt::AlignCenter, "Loading...");
                 }

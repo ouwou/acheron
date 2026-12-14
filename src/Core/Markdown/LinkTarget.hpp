@@ -32,11 +32,9 @@ struct LinkTarget
     QString shown;
 };
 
-// js's trim, \s and decodeURIComponent
 [[nodiscard]] QString trimmedLikeJs(const QString &text);
 [[nodiscard]] std::optional<QString> decodeUriComponent(const QString &text);
 
-// the official client's checks on where a link goes (694403.js, 417964.js, 780788.js)
 [[nodiscard]] QString withoutInvisibleCharacters(const QString &text);
 [[nodiscard]] QString withoutUrlLookalikes(const QString &text);
 [[nodiscard]] bool isSuspiciousLinkTarget(const QString &target);

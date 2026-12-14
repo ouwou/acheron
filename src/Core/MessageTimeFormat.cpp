@@ -171,8 +171,7 @@ QString MessageTimeFormat::fullDateTime(const QDateTime &timestamp) const
     return patterns.fullDate.arg(locale.toString(timestamp.toLocalTime().date(), QLocale::LongFormat), shortTime(timestamp));
 }
 
-// 379418.js
-QString MessageTimeFormat::markdownTimestamp(const QDateTime &timestamp, const QString &style, const QDateTime &now) const
+QString MessageTimeFormat::markdownTimestamp(const QDateTime &timestamp, const QString &style) const
 {
     const QDateTime local = timestamp.toLocalTime();
     const QChar letter = style.isEmpty() ? QLatin1Char('f') : style.at(0);
@@ -191,8 +190,6 @@ QString MessageTimeFormat::markdownTimestamp(const QDateTime &timestamp, const Q
         return patterns.shortDate.arg(locale.toString(local.date(), QLocale::ShortFormat), shortTime(timestamp));
     case 'S':
         return patterns.shortDate.arg(locale.toString(local.date(), QLocale::ShortFormat), locale.toString(local.time(), timeWithSecondsFormat));
-    case 'R':
-        return relativeTime(timestamp, now);
     default:
         return patterns.longDate.arg(locale.toString(local.date(), longDateFormat), shortTime(timestamp));
     }

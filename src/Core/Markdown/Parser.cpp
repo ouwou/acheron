@@ -63,7 +63,7 @@ static AstNode textNode(const QString &content)
     return node;
 }
 
-// 919535.js rI: a node directly inside one of its own type gives up its children to it, and neighbouring texts join
+// as the official client: a node directly inside one of its own type gives up its children to it, and neighbouring texts join
 static QList<AstNode> flattened(const QList<AstNode> &nodes, const QString &parentType)
 {
     QList<AstNode> flat;
@@ -87,7 +87,6 @@ static QList<AstNode> flattened(const QList<AstNode> &nodes, const QString &pare
     return flat;
 }
 
-// 919535.js Ae: past 200 nodes the rest is dropped. returns whether anything was
 static bool dropNodesPastLimit(QList<AstNode> &nodes, int &remaining)
 {
     bool dropped = false;
@@ -99,7 +98,7 @@ static bool dropNodesPastLimit(QList<AstNode> &nodes, int &remaining)
             nodes.erase(nodes.begin() + i, nodes.end());
             return true;
         }
-        // its content is a node as well there
+        // the official client counts its content as a node too
         if (node.type == QLatin1String("channelMention") && --remaining <= 0)
             dropped = true;
         if (dropNodesPastLimit(node.children, remaining))
@@ -282,7 +281,6 @@ QString Parser::blockStateAttribute(int mark) const
     return mark ? QStringLiteral(" style=\"-qt-user-state: %1\"").arg(mark) : QString();
 }
 
-// 354777.js s, which messages get large emoji
 bool Parser::isEmojiOnly(const QList<AstNode> &nodes)
 {
     constexpr int MaxLargeEmojis = 30;
@@ -337,7 +335,6 @@ static QString textOf(const QList<AstNode> &nodes)
     return text;
 }
 
-// 665911.js
 static QString linkTooltip(const AstNode &link)
 {
     constexpr int MaxLength = 1024;
@@ -428,17 +425,16 @@ QString Parser::listHtml(const AstNode &node, const RenderChildrenFn &renderChil
         return QStringLiteral("<ul>%1</ul>").arg(items);
     }
 
-    // the longest number decides the indent
-    const qsizetype digits = QString::number(start + node.children.size() - 1).size();
+    const qsizetype longestNumberDigits = QString::number(start + node.children.size() - 1).size();
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
     for (const AstNode &item : node.children)
         items += QStringLiteral("<li%1>%2</li>").arg(blockStateAttribute(0), renderChildren(item.children));
-    return QStringLiteral("<ol start=\"%1\" class=\"digits%2\">%3</ol>").arg(start).arg(digits).arg(items);
+    return QStringLiteral("<ol start=\"%1\" class=\"digits%2\">%3</ol>").arg(start).arg(longestNumberDigits).arg(items);
 #else
     // qt before 6.6 ignores <ol start>
     for (qsizetype i = 0; i < node.children.size(); ++i)
-        items += QStringLiteral("<li class=\"digits%1\"%2>%3. %4</li>").arg(digits).arg(blockStateAttribute(0)).arg(start + i).arg(renderChildren(node.children[i].children));
-    return QStringLiteral("<ul class=\"numbered digits%1\">%2</ul>").arg(digits).arg(items);
+        items += QStringLiteral("<li class=\"digits%1\"%2>%3. %4</li>").arg(longestNumberDigits).arg(blockStateAttribute(0)).arg(start + i).arg(renderChildren(node.children[i].children));
+    return QStringLiteral("<ul class=\"numbered digits%1\">%2</ul>").arg(longestNumberDigits).arg(items);
 #endif
 }
 
@@ -457,10 +453,9 @@ QString Parser::mentionHtml(const AstNode &node) const
     if (id.isEmpty())
         return QStringLiteral("<span class=\"mention\">%1</span>").arg(node.content.toHtmlEscaped());
 
-    const QString name = userResolver ? userResolver(Snowflake(id.toULongLong()), snowflakeOf(node.attributes["sourceChannelId"])) : id;
-    QString shown = QLatin1Char('@') + name;
-    if (name.isEmpty())
-        shown = looksLikeAUserId.match(id).hasMatch() ? QStringLiteral("@unknown-user") : node.content;
+    const std::optional<QString> name = userResolver ? userResolver(Snowflake(id.toULongLong()), snowflakeOf(node.attributes["sourceChannelId"])) : id;
+    const QString unknown = looksLikeAUserId.match(id).hasMatch() ? QStringLiteral("@unknown-user") : node.content;
+    const QString shown = name ? QLatin1Char('@') + *name : unknown;
     return QStringLiteral("<a href=\"acheron://user/%1\" class=\"mention\">%2</a>").arg(id, shown.toHtmlEscaped());
 }
 
@@ -564,7 +559,6 @@ static AstNode linkNode(const QList<AstNode> &content, const QString &target)
     return node;
 }
 
-// 605275.js es, for <url> and a bare url
 static AstNode linkTargetNode(const QString &target)
 {
     const std::optional<LinkTarget> checked = checkedLinkTarget(target);
@@ -614,7 +608,6 @@ static MatchFn lineRegex(const QString &pattern, bool ParseState::*allowed)
     return [match = anyScopeRegex(pattern), allowed](const QString &source, const ParseState &state) -> Capture { return state.*allowed && startsLine(state.prevCapture) ? match(source, state) : Capture(); };
 }
 
-// 873879.js
 static const QString ListBullet = QStringLiteral(R"((?:[*-]|\d+\.))");
 static constexpr int MaxListLevel = 11;
 
@@ -723,7 +716,6 @@ static AstNode parseBlockQuote(const Capture &match, const NestedParseFn &nested
     return node;
 }
 
-// 694403.js: the node types a masked link's text and title may hold, the text only has emoji in a webhook's message
 static const QSet<QString> LinkTextTypes = { "text", "u", "strong", "em", "s", "inlineCode", "spoiler", "br", "timestamp" };
 static const QSet<QString> LinkBlockTypes = { "list", "heading", "blockQuote", "subtext" };
 static const QSet<QString> LinkEmojiTypes = { "emoji", "customEmoji" };
@@ -791,7 +783,6 @@ static bool exceedsLinkNesting(const QString &source)
     return false;
 }
 
-// 694403.js, nothing when the whole thing stays text
 std::optional<AstNode> Parser::parseMaskedLink(const Capture &match, const NestedParseFn &nestedParse, const ParseState &state) const
 {
     const QString rawText = match.captured(1);
@@ -841,7 +832,6 @@ std::optional<AstNode> Parser::parseMaskedLink(const Capture &match, const Neste
             return std::nullopt;
     }
 
-    // the text is parsed again with only the rules for those types
     for (const MarkdownRule &rule : std::as_const(rules))
         if (!textTypes.contains(rule.name))
             contentState.excludedRules.insert(rule.name);
@@ -852,7 +842,6 @@ std::optional<AstNode> Parser::parseMaskedLink(const Capture &match, const Neste
     return link;
 }
 
-// 605275.js w, k and F: a channel or message link, <#id> is one without a message
 static AstNode channelNode(const QString &guildId, const QString &channelId, const QString &messageId, const QString &url, const ParseState &state)
 {
     AstNode node;
@@ -868,12 +857,11 @@ static AstNode channelNode(const QString &guildId, const QString &channelId, con
     return node;
 }
 
-// 7584.js A, what that client takes for one character
+// what the official client takes for one character
 static const QString CombiningMark = QStringLiteral(R"([\x{300}-\x{36F}\x{FE20}-\x{FE2F}\x{20D0}-\x{20FF}])");
 static const QString AstralCharacter = QStringLiteral(R"((?:[\x{1F1E6}-\x{1F1FF}]{2}|[\x{10000}-\x{10FFFF}]))");
 static const QString CharacterTail = QStringLiteral(R"([\x{FE0E}\x{FE0F}]?(?:%1|[\x{1F3FB}-\x{1F3FF}])?(?:\x{200D}(?:[\x{0}-\x{FFFF}]|%2)[\x{FE0E}\x{FE0F}]?(?:%1|[\x{1F3FB}-\x{1F3FF}])?)*)").arg(CombiningMark, AstralCharacter);
 
-// 7584.js P, where a text holds unicode emoji the official client knows
 static QList<AstNode> splitEmoji(const QString &text)
 {
     static const QRegularExpression mayHoldEmoji(QStringLiteral(R"([\x{10000}-\x{10FFFF}\x{300}-\x{36F}\x{200D}\x{20D0}-\x{20FF}\x{231A}\x{231B}\x{23E9}-\x{23EC}\x{23F0}\x{23F3}\x{25FD}\x{25FE}\x{2614}\x{2615}\x{2648}-\x{2653}\x{267F}\x{2693}\x{26A1}\x{26A7}\x{26AA}\x{26AB}\x{26BD}\x{26BE}\x{26C4}\x{26C5}\x{26CE}\x{26D4}\x{26EA}\x{26F2}\x{26F3}\x{26F5}\x{26FA}\x{26FD}\x{2705}\x{270A}\x{270B}\x{2728}\x{274C}\x{274E}\x{2753}-\x{2755}\x{2757}\x{2795}-\x{2797}\x{27B0}\x{27BF}\x{2B1B}\x{2B1C}\x{2B50}\x{2B55}\x{FE0E}\x{FE0F}\x{FE20}-\x{FE2F}])"));
@@ -935,11 +923,6 @@ static HtmlOutputFn pill(const QString &prefix = {})
     return [prefix](const AstNode &node, const RenderChildrenFn &) { return QStringLiteral("<span class=\"mention\">%1</span>").arg((prefix + node.content).toHtmlEscaped()); };
 }
 
-static QString lineBreakHtml(const AstNode &, const RenderChildrenFn &)
-{
-    return QStringLiteral("<br>");
-}
-
 static const QString RelativeTimeStart = QStringLiteral("<!--relative:");
 
 static QString relativeTimeHtml(const QString &seconds)
@@ -986,6 +969,8 @@ static QualityFn lengthAnd(double advantage)
 
 void Parser::setupDefaultRules()
 {
+    const HtmlOutputFn lineBreak = [this](const AstNode &, const RenderChildrenFn &) { return escapedText(QStringLiteral("\n")); };
+
     rules.append({ .name = "heading",
                    .order = Order::Heading,
                    .firstCharacters = " #",
@@ -1074,13 +1059,15 @@ void Parser::setupDefaultRules()
                    .firstCharacters = "\n",
                    .match = blockRegex(R"(^(?:\n *)*\n)"),
                    .parse = parseAsIs,
-                   .html = lineBreakHtml });
+                   .html = lineBreak });
 
     rules.append({ .name = "paragraph",
                    .order = Order::Paragraph,
                    .match = blockRegex(R"(^((?:[^\n]|\n(?! *\n))+)(?:\n *)+\n)"),
                    .parse = parseInline(1),
                    .html = [this](const AstNode &node, const RenderChildrenFn &renderChildren) -> QString {
+                       if (layout == HtmlLayout::OneLine)
+                           return renderChildren(node.children) + QLatin1Char(' ');
                        return QStringLiteral("<p class=\"paragraph\"%1>%2</p>").arg(blockStateAttribute(0), renderChildren(node.children));
                    } });
 
@@ -1234,7 +1221,7 @@ void Parser::setupDefaultRules()
                    .firstCharacters = " ",
                    .match = anyScopeRegex(R"(^ {2,}\n)"),
                    .parse = parseAsIs,
-                   .html = lineBreakHtml });
+                   .html = lineBreak });
 
     rules.append({ .name = "timestamp",
                    .order = Order::Text - 1,
@@ -1383,7 +1370,7 @@ void Parser::setupDefaultRules()
 
 void Parser::sortRules()
 {
-    // simple-markdown's order: by order, rules with a quality first, then by name
+    // simple-markdown's order
     std::sort(rules.begin(), rules.end(), [](const MarkdownRule &a, const MarkdownRule &b) {
         if (a.order != b.order)
             return a.order < b.order;

@@ -23,6 +23,7 @@
 #include "UI/ImageViewer.hpp"
 #include "UI/Input/EmojiAutocompletePopup.hpp"
 #include "UI/Input/TextEdgeNavigation.hpp"
+#include "UI/PlainToolTip.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -246,18 +247,20 @@ void ChatView::paintEvent(QPaintEvent *event)
     animator->setPaintDamage(QRegion());
     gifs->setPaintDamage(QRegion());
     if (!relativeTimeTimer.isActive())
-        relativeTimeTimer.start(0);
+        relativeTimeTimer.start(int(nextRelativeTimeRefresh.remainingTime()));
 }
 
 void ChatView::refreshRelativeTimes()
 {
+    constexpr int RefreshMs = 1000;
     auto *chatModel = qobject_cast<ChatModel *>(model());
-    const QModelIndex first = indexAt(viewport()->rect().topLeft());
-    const QModelIndex last = indexAt(viewport()->rect().bottomLeft());
     if (!chatModel || !isVisible())
         return;
+    nextRelativeTimeRefresh.setRemainingTime(RefreshMs);
+    const QModelIndex first = indexAt(viewport()->rect().topLeft());
+    const QModelIndex last = indexAt(viewport()->rect().bottomLeft());
     if (chatModel->refreshRelativeTimes(first.isValid() ? first.row() : 0, last.isValid() ? last.row() : chatModel->rowCount() - 1))
-        relativeTimeTimer.start(1000);
+        relativeTimeTimer.start(RefreshMs);
 }
 
 void ChatView::showEvent(QShowEvent *event)
@@ -636,12 +639,12 @@ bool ChatView::viewportEvent(QEvent *event)
             return true;
         }
         if (region && region->kind == ChatLayout::HitRegion::Kind::Sticker) {
-            QToolTip::showText(helpEvent->globalPos(), resolved.ctx.stickers[region->index].name, viewport(), region->rect);
+            QToolTip::showText(helpEvent->globalPos(), plainToolTip(resolved.ctx.stickers[region->index].name), viewport(), region->rect);
             return true;
         }
 
         if (const QString tooltip = ChatLayout::textTooltipAt(resolved, helpEvent->pos()); !tooltip.isEmpty()) {
-            QToolTip::showText(helpEvent->globalPos(), tooltip, viewport());
+            QToolTip::showText(helpEvent->globalPos(), plainToolTip(tooltip), viewport());
             return true;
         }
 
@@ -708,7 +711,7 @@ void ChatView::setReactionTooltip(ReactionTooltip tooltip)
 void ChatView::showReactionTooltip(const ReactionPill &pill, const QPoint &globalPos)
 {
     const QString text = reactionTooltip ? reactionTooltip(pill.reaction, pill.count) : QString();
-    QToolTip::showText(globalPos, text, viewport(), pill.rect);
+    QToolTip::showText(globalPos, plainToolTip(text), viewport(), pill.rect);
 }
 
 void ChatView::refreshReactionTooltip(Core::Snowflake messageId)
@@ -1478,7 +1481,7 @@ void ChatView::copySelectedText()
 
         // has to count its characters like the document that was clicked on
         QTextDocument doc;
-        ChatLayout::setupDocument(doc, html, font(), -1);
+        ChatLayout::setupDocument(doc, html, font(), ChatLayout::Unwrapped);
 
         int docLength = doc.characterCount() - 1;
         int startChar = (row == start.row) ? start.index : 0;

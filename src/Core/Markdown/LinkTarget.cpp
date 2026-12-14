@@ -588,8 +588,7 @@ static QString encodeUriComponent(const QString &text)
     return out;
 }
 
-// 417964.js c: the characters that stay percent-encoded in a shown url
-static bool staysEncoded(char32_t c)
+static bool staysEncodedWhenShown(char32_t c)
 {
     static constexpr std::pair<char32_t, char32_t> unsafe[] = {
         { 0x85, 0x85 }, { 0xA0, 0xA0 }, { 0xAD, 0xAD }, { 0x34F, 0x34F }, { 0x600, 0x605 }, { 0x61C, 0x61C }, { 0x6DD, 0x6DD }, { 0x70F, 0x70F },
@@ -614,7 +613,7 @@ static char32_t codePoint(const QString &character)
     return character.size() == 2 ? QChar::surrogateToUcs4(character.at(0), character.at(1)) : character.at(0).unicode();
 }
 
-// 417964.js c, with the way it loses its place after a %25. nothing is when it throws there, which refuses the link
+// the official client loses its place after a %25 and refuses the link when that takes it past the end
 static std::optional<QString> shownUrlPart(const QString &part)
 {
     const std::optional<QString> decoded = decodeUriComponent(part);
@@ -636,14 +635,13 @@ static std::optional<QString> shownUrlPart(const QString &part)
             continue;
         }
         const QString encoded = encodeUriComponent(character);
-        shown += staysEncoded(codePoint(character)) ? encoded : character;
+        shown += staysEncodedWhenShown(codePoint(character)) ? encoded : character;
         raw += encoded == character ? 3 : encoded.size();
         plain += character.size();
     }
     return shown;
 }
 
-// 417964.js nK
 static std::optional<QString> shownUrl(const WebUrl &url)
 {
     const std::optional<QString> path = shownUrlPart(url.pathname);
@@ -748,7 +746,7 @@ std::pair<QString, QString> splitAtBadHostCharacter(const QString &hostname)
     return { hostname, QString() };
 }
 
-// 567243.js, node's old url module. the official client looks for its own links with that and not with the browser's reader
+// node's old url module, the official client looks for its own links with that and not with the browser's reader
 std::optional<DiscordUrl> parsedDiscordUrl(const QString &text)
 {
     static const QRegularExpression onlyPath = jsRegex(QStringLiteral(R"(^(\/\/?(?!\/)[^?\s]*)(\?[^\s]*)?$)"));
@@ -857,7 +855,6 @@ bool namesASku(const QString &query)
     });
 }
 
-// 780788.js ei, whether one url in the text is a link discord opens itself
 bool isDiscordLink(const QString &candidate)
 {
     static const QRegularExpression code = jsRegex(QStringLiteral(R"(^\/([a-zA-Z0-9-]+)$)"));
@@ -908,7 +905,7 @@ bool isDiscordLink(const QString &candidate)
     return std::any_of(pages.begin(), pages.end(), [&url](const QRegularExpression &page) { return page.match(url->path).hasMatch(); });
 }
 
-// 780788.js en, a backslash that a browser would read as a slash into discord
+// a browser reads a backslash as a slash, which can lead into discord
 bool hidesADiscordLink(const QString &target)
 {
     if (!target.contains(QLatin1Char('\\')))
@@ -949,7 +946,6 @@ bool holdsDiscordLink(const QString &text)
     return false;
 }
 
-// 694403.js C
 bool isSuspiciousLinkTarget(const QString &target)
 {
     if (hidesADiscordLink(target) || withoutInvisibleCharacters(target) != target)
@@ -963,7 +959,6 @@ bool isSuspiciousLinkTarget(const QString &target)
     return parts.size() < 3 || !parts[1].isEmpty() || decodeUriComponent(parts[2]) != parts[2];
 }
 
-// 694403.js O
 std::optional<LinkTarget> checkedLinkTarget(const QString &target)
 {
     static const QStringList allowedProtocols = { "http:", "https:", "discord:", "tel:", "sms:", "mailto:" };

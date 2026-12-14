@@ -144,7 +144,6 @@ struct LinePiece
     QRectF rect;
 };
 
-// where a fragment is on each line it is on
 QList<LinePiece> linePieces(const QTextBlock &block, const QTextFragment &fragment)
 {
     QList<LinePiece> pieces;
@@ -393,6 +392,31 @@ std::optional<int> linkStartAt(const QTextDocument &doc, const QPointF &pos)
     return std::nullopt;
 }
 
+QString tooltipAt(const QTextDocument &doc, const QPointF &pos, const QSet<int> &revealedSpoilers)
+{
+    if (hiddenSpoilerAt(doc, pos, revealedSpoilers))
+        return {};
+    return Core::Markdown::tooltipOf(doc.documentLayout()->formatAt(pos).toCharFormat().toolTip());
+}
+
+static std::optional<QTextLine> firstLine(const QTextDocument &doc)
+{
+    ensureLaidOut(doc);
+    const QTextLayout *layout = doc.firstBlock().layout();
+    return layout && layout->lineCount() > 0 ? std::optional(layout->lineAt(0)) : std::nullopt;
+}
+
+qreal firstBaseline(const QTextDocument &doc)
+{
+    const std::optional<QTextLine> line = firstLine(doc);
+    return line ? doc.documentLayout()->blockBoundingRect(doc.firstBlock()).top() + line->y() + line->ascent() : 0;
+}
+
+QColor mixed(const QColor &from, const QColor &to, qreal amount)
+{
+    return QColor::fromRgbF(from.redF() + (to.redF() - from.redF()) * amount, from.greenF() + (to.greenF() - from.greenF()) * amount, from.blueF() + (to.blueF() - from.blueF()) * amount);
+}
+
 std::optional<QAbstractTextDocumentLayout::Selection> hoveredMention(const QTextDocument &doc, const Hovered &hovered)
 {
     const std::optional<TextLink> link = hoveredLink(doc, hovered);
@@ -429,8 +453,7 @@ void paintBehindText(QPainter *painter, const QTextDocument &doc, const QSet<int
 void paintOverText(QPainter *painter, const QTextDocument &doc, const QSet<int> &revealedSpoilers, const Hovered &hovered)
 {
     const QColor hidden = token(Core::Theme::Token::SpoilerBg);
-    const QColor text = token(Core::Theme::Token::PrimaryText);
-    const QColor hiddenHovered = QColor::fromRgbF(hidden.redF() * 0.95f + text.redF() * 0.05f, hidden.greenF() * 0.95f + text.greenF() * 0.05f, hidden.blueF() * 0.95f + text.blueF() * 0.05f);
+    const QColor hiddenHovered = mixed(hidden, token(Core::Theme::Token::PrimaryText), 0.05);
 
     painter->save();
     if (const auto link = hoveredLink(doc, hovered); link && !link->isMention)
@@ -451,14 +474,12 @@ void paintOverText(QPainter *painter, const QTextDocument &doc, const QSet<int> 
 void paintElidedLine(QPainter *painter, const QTextDocument &doc, qreal width, const QColor &textColor)
 {
     const QString ellipsis = QStringLiteral("…");
-    ensureLaidOut(doc);
-    const QTextBlock block = doc.firstBlock();
-    const QTextLine line = block.layout() && block.layout()->lineCount() > 0 ? block.layout()->lineAt(0) : QTextLine();
-    const bool overflows = line.isValid() && line.naturalTextWidth() > width;
+    const std::optional<QTextLine> line = firstLine(doc);
+    const bool overflows = line && line->naturalTextWidth() > width;
     qreal visibleWidth = width;
     if (overflows) {
-        const int firstHiddenCharacter = line.xToCursor(width - QFontMetricsF(doc.defaultFont()).horizontalAdvance(ellipsis), QTextLine::CursorOnCharacter);
-        visibleWidth = line.cursorToX(firstHiddenCharacter);
+        const int firstHiddenCharacter = line->xToCursor(width - QFontMetricsF(doc.defaultFont()).horizontalAdvance(ellipsis), QTextLine::CursorOnCharacter);
+        visibleWidth = line->cursorToX(firstHiddenCharacter);
     }
 
     painter->save();
@@ -477,8 +498,7 @@ void paintElidedLine(QPainter *painter, const QTextDocument &doc, qreal width, c
         painter->save();
         painter->setFont(doc.defaultFont());
         painter->setPen(textColor);
-        const qreal baseline = doc.documentLayout()->blockBoundingRect(block).top() + line.y() + line.ascent();
-        painter->drawText(QPointF(visibleWidth, baseline), ellipsis);
+        painter->drawText(QPointF(visibleWidth, firstBaseline(doc)), ellipsis);
         painter->restore();
     }
 }

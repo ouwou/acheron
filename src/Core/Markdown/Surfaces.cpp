@@ -5,12 +5,11 @@ namespace Core {
 namespace Markdown {
 namespace Surfaces {
 
-// 605275.js, the official omit lists as they are
+// the official omit lists as they are
 static const QSet<QString> ReplyExcludedRules = { "blockQuote", "codeBlock", "br" };
 static const QSet<QString> TopicExcludedRules = { "inlineCode", "codeBlock", "br", "blockQuote", "subtext", "soundboard" };
 static const QSet<QString> BioExcludedRules = { "codeBlock", "br", "attachmentLink", "mention", "roleMention", "channel", "paragraph", "newline", "soundboard" };
 static const QSet<QString> EmbedTitleExcludedRules = { "codeBlock", "br", "mention", "channel", "roleMention", "attachmentLink", "subtext", "soundboard", "gameMention" };
-// 46054.js parseEmbedTitleWithoutLinks
 static const QSet<QString> LinkRules = { "url", "autolink", "link", "mailto", "tel", "channelOrMessageUrl", "mediaPostLink" };
 
 static ParseState inlineState(Snowflake channelId)

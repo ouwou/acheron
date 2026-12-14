@@ -75,7 +75,7 @@ MessageManager::MessageManager(Snowflake accountId, Discord::Client *client,
     messageCache.setMaxCost(1'000);
 
     parser->setUserResolver([this](Snowflake userId, Snowflake sourceChannelId) {
-        return this->userManager->getUser(userId) ? this->userManager->getDisplayName(userId, this->client->getGuildIdForChannel(sourceChannelId)) : QString();
+        return this->userManager->getUser(userId) ? std::optional(this->userManager->getDisplayName(userId, this->client->getGuildIdForChannel(sourceChannelId))) : std::nullopt;
     });
 
     // connect(client, &Discord::Client::messagesReceived, this, &MessageManager::onApiMessagesReceived);

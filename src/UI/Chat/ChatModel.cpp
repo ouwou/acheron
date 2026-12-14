@@ -138,9 +138,11 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
                     const QString srcPrefix = url.toString(QUrl::RemoveQuery);
                     const bool documentSize = size == QSize(Core::Markdown::InlineEmojiPx, Core::Markdown::InlineEmojiPx) ||
                                               size == QSize(Core::Markdown::JumboEmojiPx, Core::Markdown::JumboEmojiPx);
+                    const bool replySize = size == QSize(ReplyEmojiPx, ReplyEmojiPx);
                     for (int row = 0; row < messages.size(); ++row) {
                         const auto &msg = messages[row];
-                        bool found = documentSize && msg.contentMessage().parsedContentCached.contains(srcPrefix);
+                        bool found = (documentSize && msg.contentMessage().parsedContentCached.contains(srcPrefix)) ||
+                                     (replySize && msg.referencedMessage && msg.referencedMessage->replyPreviewCached.contains(srcPrefix));
                         if (documentSize && !found && embedCache.contains(msg.id)) {
                             for (const auto &embed : embedCache.value(msg.id)) {
                                 if (embed.titleParsed.contains(srcPrefix) ||

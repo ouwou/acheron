@@ -42,10 +42,8 @@ struct ParseState
     bool allowList = false;
     bool allowSubtext = true;
     bool inQuote = false;
-    // 605275.js INLINE_REPLY_RULES, where inline code also takes a code block
     bool codeBlocksAsInlineCode = false;
     bool parseInlineCodeContent = false;
-    // 354777.js, a message with too many nodes is shown as it was typed
     bool showSourceWhenTooComplex = false;
     // set while a masked link's text is checked
     bool *foundNestedMaskedLink = nullptr;
@@ -79,8 +77,7 @@ struct MarkdownRule
     QualityFn quality = nullptr;
 };
 
-// an unknown user has no name
-using UserResolverFn = std::function<QString(Snowflake userId, Snowflake sourceChannelId)>;
+using UserResolverFn = std::function<std::optional<QString>(Snowflake userId, Snowflake sourceChannelId)>;
 using RoleResolverFn = std::function<std::optional<RoleMention>(Snowflake roleId, Snowflake sourceChannelId)>;
 
 struct ChannelLinkRef
@@ -150,7 +147,6 @@ public:
 
     static bool isEmojiOnly(const QList<AstNode> &nodes);
     static bool isSingleLink(const QList<AstNode> &nodes);
-    // 354777.js, a message whose spoiler holds a link hides its embeds
     static bool spoilersALink(const QList<AstNode> &nodes);
 
 private:

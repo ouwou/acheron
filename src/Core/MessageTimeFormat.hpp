@@ -28,8 +28,8 @@ public:
     QString shortTime(const QDateTime &timestamp) const;
     QString headerTime(const QDateTime &timestamp, const QDateTime &now = QDateTime::currentDateTime()) const;
     QString fullDateTime(const QDateTime &timestamp) const;
-    // the letter of a <t:...:R>, nothing is f
-    QString markdownTimestamp(const QDateTime &timestamp, const QString &style, const QDateTime &now = QDateTime::currentDateTime()) const;
+    // the letter of a <t:...:f>, nothing is f
+    QString markdownTimestamp(const QDateTime &timestamp, const QString &style) const;
     static QString relativeTime(const QDateTime &timestamp, const QDateTime &now);
     QString widestShortTime() const { return widestTime; }
 

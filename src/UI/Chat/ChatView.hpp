@@ -85,7 +85,6 @@ public:
     void setShowAllTimestamps(bool show);
     [[nodiscard]] bool showsAllTimestamps() const { return showAllTimestamps; }
     void setMessageTimeFormat(const Core::MessageTimeFormat &format);
-    void refreshRelativeTimes();
     [[nodiscard]] const Core::MessageTimeFormat &messageTimeFormat() const { return timeFormat; }
 
     // jump flash
@@ -169,6 +168,7 @@ public slots:
     void refreshReactionTooltip(Core::Snowflake messageId);
 
 private slots:
+    void refreshRelativeTimes();
     void onScrollBarValueChanged(int value);
     void onModelReset();
     void onAtLatestChanged(bool atLatest);
@@ -243,6 +243,7 @@ private:
     bool showAllTimestamps = false;
     Core::MessageTimeFormat timeFormat;
     QTimer relativeTimeTimer;
+    QDeadlineTimer nextRelativeTimeRefresh;
     std::optional<QPoint> hoverHeldAt;
     Core::Snowflake actionBarMessageId = Core::Snowflake::Invalid;
     Core::Snowflake pendingJumpMessageId = Core::Snowflake::Invalid;

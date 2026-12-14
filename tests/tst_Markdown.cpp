@@ -418,6 +418,7 @@ void TestMarkdown::testInlineReply()
     QCOMPARE(renderReply("one\ntwo ||three\nfour||"), QStringLiteral("one two <span title=\"spoiler:0\">three four</span>"));
     QCOMPARE(renderReply("```js\nconst a = 1;\n```"), QStringLiteral("<code>const a = 1;</code>"));
     QCOMPARE(renderReply("> not a quote"), QStringLiteral("&gt; not a quote"));
+    QCOMPARE(renderReply("- a\n  \n  second\n- b"), QStringLiteral("\u2022 a second \u2002\u2022 b\u2002"));
 }
 
 void TestMarkdown::testTimestamps()

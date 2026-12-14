@@ -79,6 +79,8 @@ enum class EmbedType {
     Video,
 };
 
+inline constexpr int ReplyEmojiPx = 16;
+
 struct ReplyData
 {
     enum class State {
@@ -348,6 +350,8 @@ private:
     QPixmap previewPixmap(Snowflake attachmentId, const QImage &image, const QSize &displaySize) const;
     void prunePreviewCaches(const Discord::Message &msg);
     void refreshRowsShowingSticker(const QUrl &stickerUrl);
+    [[nodiscard]] QString embedTitleHtml(const Discord::Embed &embed, const QString &title) const;
+    [[nodiscard]] QString embedTextHtml(const Discord::Embed &embed, const QString &text, const Core::Markdown::ParseState &surface) const;
 
     Core::ImageManager *imageManager;
     QVector<Discord::Message> messages;
@@ -371,8 +375,6 @@ private:
     GuildInfoResolver guildInfoResolver;
     MentionResolver mentionResolver;
     Core::Markdown::RenderFn markdownRenderer;
-    [[nodiscard]] QString embedTitleHtml(const Discord::Embed &embed, const QString &title) const;
-    [[nodiscard]] QString embedTextHtml(const Discord::Embed &embed, const QString &text, const Core::Markdown::ParseState &surface) const;
 
     mutable AvatarRequestTracker<QPersistentModelIndex> avatarTracker;
     QSet<QString> pendingNonces;
