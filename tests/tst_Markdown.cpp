@@ -419,6 +419,8 @@ void TestMarkdown::testInlineReply()
     QCOMPARE(renderReply("```js\nconst a = 1;\n```"), QStringLiteral("<code>const a = 1;</code>"));
     QCOMPARE(renderReply("> not a quote"), QStringLiteral("&gt; not a quote"));
     QCOMPARE(renderReply("- a\n  \n  second\n- b"), QStringLiteral("\u2022 a second \u2002\u2022 b\u2002"));
+    QCOMPARE(renderReply("We need **snacks**\n- chips"), QStringLiteral("We need <strong>snacks</strong>\u2002\u2022 chips\u2002"));
+    QCOMPARE(renderReply("- one\n  - two"), QStringLiteral("\u2022 one\u2002\u25E6 two\u2002\u2002"));
 }
 
 void TestMarkdown::testTimestamps()

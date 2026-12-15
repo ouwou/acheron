@@ -171,6 +171,11 @@ QList<LinePiece> linePieces(const QTextBlock &block, const QTextFragment &fragme
     return pieces;
 }
 
+QRectF textBox(const LinePiece &piece, const QFontMetricsF &metrics)
+{
+    return QRectF(piece.rect.x(), piece.rect.y() + piece.line.ascent() - metrics.ascent(), piece.rect.width(), metrics.height());
+}
+
 struct TextLink
 {
     bool isMention = false;
@@ -240,7 +245,7 @@ void paintTextBackgrounds(QPainter *painter, const QTextDocument &doc, const Hov
                 background.setAlpha(255);
             const QFontMetricsF metrics(format.font());
             for (const LinePiece &piece : linePieces(block, it.fragment())) {
-                const QRectF rect(piece.rect.x(), piece.rect.y() + piece.line.ascent() - metrics.ascent(), piece.rect.width(), metrics.height());
+                const QRectF rect = textBox(piece, metrics);
                 const bool continuesRun = background == color && format.anchorHref() == target && std::abs(run.right() - rect.left()) < 0.5 && run.intersects(rect.adjusted(-1, 0, 1, 0));
                 if (!continuesRun)
                     finishRun();
@@ -271,6 +276,7 @@ struct Spoiler
 {
     int index = -1;
     QList<QRectF> rects;
+    qreal lastLineTop = -1;
 };
 
 QList<Spoiler> spoilers(const QTextDocument &doc)
@@ -303,12 +309,17 @@ QList<Spoiler> spoilers(const QTextDocument &doc)
                 break;
             }
 
+            const QFontMetricsF metrics(fragment.charFormat().font());
+            const bool isEmoji = fragment.charFormat().isImageFormat();
             for (const LinePiece &piece : linePieces(block, fragment)) {
+                // an emoji sticks out past the text, so it gets the whole line
+                const QRectF cover = isEmoji ? piece.rect : textBox(piece, metrics);
                 // formatting splits a spoiler into fragments, one box per line reads as one spoiler
-                if (!spoiler.rects.isEmpty() && qFuzzyCompare(spoiler.rects.last().top(), piece.rect.top()))
-                    spoiler.rects.last() = spoiler.rects.last().united(piece.rect);
+                if (!spoiler.rects.isEmpty() && qFuzzyCompare(spoiler.lastLineTop, piece.rect.top()))
+                    spoiler.rects.last() = spoiler.rects.last().united(cover);
                 else
-                    spoiler.rects.append(piece.rect);
+                    spoiler.rects.append(cover);
+                spoiler.lastLineTop = piece.rect.top();
             }
         }
     }

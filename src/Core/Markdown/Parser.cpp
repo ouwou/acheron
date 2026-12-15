@@ -411,10 +411,11 @@ QString Parser::listHtml(const AstNode &node, const RenderChildrenFn &renderChil
     ++listDepth;
     const auto leaveList = qScopeGuard([this] { --listDepth; });
     if (layout == HtmlLayout::OneLine) {
-        QString line;
+        const QChar gap(0x2002);
+        QString line = writingFirstChild ? QString() : QString(gap);
         for (qsizetype i = 0; i < node.children.size(); ++i) {
             const QString bullet = ordered ? QStringLiteral("%1. ").arg(start + i) : QString(QChar(listDepth > 1 ? 0x25E6 : 0x2022)) + QLatin1Char(' ');
-            line += bullet + renderChildren(node.children[i].children) + QChar(0x2002);
+            line += bullet + renderChildren(node.children[i].children) + gap;
         }
         return line;
     }
