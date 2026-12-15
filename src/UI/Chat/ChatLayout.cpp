@@ -41,45 +41,56 @@ static QString rgbaCss(const QColor &color)
     return QStringLiteral("rgba(%1, %2, %3, %4)").arg(color.red()).arg(color.green()).arg(color.blue()).arg(QString::number(color.alphaF(), 'f', 3));
 }
 
-static QString richTextStyleSheet(const QFont &font)
+// qt keeps a parsed copy of the sheet in every doc and matches every element against it, so only add what the html uses
+static QString richTextStyleSheet(const QFont &font, const QString &html)
 {
     using Core::Theme::Manager;
     using Core::Theme::Token;
     using namespace MarkdownDecorations;
-    const QColor link = Manager::instance().color(Token::LinkText);
-    const QColor mentionText = Manager::instance().color(Token::MentionText);
-    const QColor mentionBg = Manager::instance().color(Token::MentionBg);
-    QColor timestampBg = Manager::instance().color(Token::PlaceholderText);
-    timestampBg.setAlphaF(0.2f);
-    const QString codeBg = Manager::instance().color(Token::CodeBg).name(QColor::HexRgb);
-    const QFont codeFont = Manager::instance().font(Core::Theme::FontRole::Code);
+    const auto uses = [&html](const char *marker) { return html.contains(QLatin1String(marker)); };
+    const Manager &theme = Manager::instance();
+    const QFont codeFont = theme.font(Core::Theme::FontRole::Code);
     // the code font's size goes with the message font, smaller or larger text has its code in proportion
-    const qreal codeScale = QFontInfo(font).pointSizeF() / QFontInfo(Manager::instance().font(Core::Theme::FontRole::Message)).pointSizeF();
-    const auto codeSizeCss = [&](qreal textScale) { return fontSizeCss(codeFont, codeScale * textScale); };
-    const QString codeFontCss = QStringLiteral("font-family: '%1'; %2").arg(codeFont.family(), codeSizeCss(1.0));
+    const auto codeSizeCss = [&](qreal textScale) {
+        const qreal codeScale = QFontInfo(font).pointSizeF() / QFontInfo(theme.font(Core::Theme::FontRole::Message)).pointSizeF();
+        return fontSizeCss(codeFont, codeScale * textScale);
+    };
+    const auto codeFontCss = [&] { return QStringLiteral("font-family: '%1'; %2").arg(codeFont.family(), codeSizeCss(1.0)); };
+    const auto subtleText = [&] { return mixed(theme.color(Token::PrimaryText), theme.color(Token::PlaceholderText), 0.5).name(QColor::HexRgb); };
+    const auto scaled = [&](int officialPx) { return QString::number(qRound(officialPx * QFontInfo(font).pixelSize() / 16.0)) + QLatin1String("px"); };
 
-    const QString subtleText = mixed(Manager::instance().color(Token::PrimaryText), Manager::instance().color(Token::PlaceholderText), 0.5).name(QColor::HexRgb);
-
-    const qreal rem = QFontInfo(font).pixelSize();
-    const auto scaled = [rem](int officialPx) { return QString::number(qRound(officialPx * rem / 16)) + QLatin1String("px"); };
-    const QString heading = QStringLiteral("font-weight: bold; margin: %1 0px %2 0px; ").arg(scaled(16), scaled(8));
-
+    QString sheet;
     // only the link's own underline goes away, not that of the text it is in
-    return QStringLiteral("a { color: %1; text-decoration: none; } "
-                          "u a { text-decoration: underline; } s a { text-decoration: line-through; } u s a, s u a { text-decoration: underline line-through; } "
-                          ".mention { color: %2; background-color: %3; } ")
-                   .arg(link.name(QColor::HexRgb), mentionText.name(QColor::HexRgb), rgbaCss(mentionBg)) +
-           QStringLiteral("code { %1 background-color: %2; } ").arg(codeFontCss, codeBg) +
-           QStringLiteral("span.timestamp { background-color: %1; } ").arg(rgbaCss(timestampBg)) +
-           QStringLiteral("p.codeblock { %1 white-space: pre-wrap; margin: %2px %3px %4px %3px; } ").arg(codeFontCss).arg(CodeBlockPadding + CodeBlockGapAbove).arg(CodeBlockPadding).arg(CodeBlockPadding + CodeBlockGapBelow) +
-           QStringLiteral("blockquote { color: %1; margin: %2 0px %2 %3px; } p.quoteline, p.paragraph { margin: 0px; } ").arg(subtleText, scaled(4)).arg(QuoteIndent) +
-           QStringLiteral("ul, ol { margin-top: %1; margin-bottom: 0px; } ul { margin-left: %2; } li { margin-bottom: %1; } ").arg(scaled(4), scaled(16)) +
-           QStringLiteral("ul ul, ol ul { list-style-type: circle; } ul.numbered { list-style-type: none; } ") +
-           QStringLiteral("p.h1 { %1 %2 } p.h1 code { %3 } ").arg(fontSizeCss(font, 1.5), heading, codeSizeCss(1.5)) +
-           QStringLiteral("p.h2 { %1 %2 } p.h2 code { %3 } ").arg(fontSizeCss(font, 1.25), heading, codeSizeCss(1.25)) +
-           QStringLiteral("p.h3 { %1 %2 } ").arg(fontSizeCss(font, 1.0), heading) +
-           QStringLiteral("p.h1.first, p.h2.first { margin-top: %1; } p.h3.first { margin-top: %2; } ").arg(scaled(8), scaled(4)) +
-           QStringLiteral("p.subtext { %1 color: %2; margin: 0px; } p.subtext code { %3 } ").arg(fontSizeCss(font, 0.875), subtleText, codeSizeCss(0.875));
+    if (uses("<a "))
+        sheet += QStringLiteral("a { color: %1; text-decoration: none; } u a { text-decoration: underline; } s a { text-decoration: line-through; } u s a, s u a { text-decoration: underline line-through; } ").arg(theme.color(Token::LinkText).name(QColor::HexRgb));
+    if (uses("\"mention\""))
+        sheet += QStringLiteral(".mention { color: %1; background-color: %2; } ").arg(theme.color(Token::MentionText).name(QColor::HexRgb), rgbaCss(theme.color(Token::MentionBg)));
+    if (uses("<code>"))
+        sheet += QStringLiteral("code { %1 background-color: %2; } ").arg(codeFontCss(), theme.color(Token::CodeBg).name(QColor::HexRgb));
+    if (uses("\"timestamp\"")) {
+        QColor timestampBg = theme.color(Token::PlaceholderText);
+        timestampBg.setAlphaF(0.2f);
+        sheet += QStringLiteral("span.timestamp { background-color: %1; } ").arg(rgbaCss(timestampBg));
+    }
+    if (uses("\"codeblock\""))
+        sheet += QStringLiteral("p.codeblock { %1 white-space: pre-wrap; margin: %2px %3px %4px %3px; } ").arg(codeFontCss()).arg(CodeBlockPadding + CodeBlockGapAbove).arg(CodeBlockPadding).arg(CodeBlockPadding + CodeBlockGapBelow);
+    if (uses("<blockquote"))
+        sheet += QStringLiteral("blockquote { color: %1; margin: %2 0px %2 %3px; } ").arg(subtleText(), scaled(4)).arg(QuoteIndent);
+    if (uses("\"quoteline\"") || uses("\"paragraph\""))
+        sheet += QStringLiteral("p.quoteline, p.paragraph { margin: 0px; } ");
+    if (uses("<ul") || uses("<ol"))
+        sheet += QStringLiteral("ul, ol { margin-top: %1; margin-bottom: 0px; } ul { margin-left: %2; } li { margin-bottom: %1; } ").arg(scaled(4), scaled(16)) +
+                 QStringLiteral("ul ul, ol ul { list-style-type: circle; } ul.numbered { list-style-type: none; } ");
+    if (uses("class=\"h")) {
+        const QString heading = QStringLiteral("font-weight: bold; margin: %1 0px %2 0px; ").arg(scaled(16), scaled(8));
+        sheet += QStringLiteral("p.h1 { %1 %2 } p.h1 code { %3 } ").arg(fontSizeCss(font, 1.5), heading, codeSizeCss(1.5)) +
+                 QStringLiteral("p.h2 { %1 %2 } p.h2 code { %3 } ").arg(fontSizeCss(font, 1.25), heading, codeSizeCss(1.25)) +
+                 QStringLiteral("p.h3 { %1 %2 } ").arg(fontSizeCss(font, 1.0), heading) +
+                 QStringLiteral("p.h1.first, p.h2.first { margin-top: %1; } p.h3.first { margin-top: %2; } ").arg(scaled(8), scaled(4));
+    }
+    if (uses("\"subtext\""))
+        sheet += QStringLiteral("p.subtext { %1 color: %2; margin: 0px; } p.subtext code { %3 } ").arg(fontSizeCss(font, 0.875), subtleText(), codeSizeCss(0.875));
+    return sheet;
 }
 
 static QString numberedListStyles(const QFont &font)
@@ -148,7 +159,7 @@ static void fillDocument(QTextDocument &doc, const QString &html, const QFont &f
     doc.setDocumentMargin(margin);
     doc.setDefaultFont(font);
     const bool hasNumberedList = html.contains(QLatin1String("\"digits"));
-    doc.setDefaultStyleSheet(richTextStyleSheet(font) + (hasNumberedList ? numberedListStyles(font) : QString()));
+    doc.setDefaultStyleSheet(richTextStyleSheet(font, html) + (hasNumberedList ? numberedListStyles(font) : QString()));
     // the stylesheet's margins indent the lists
     doc.setIndentWidth(0);
     QTextOption option = doc.defaultTextOption();
