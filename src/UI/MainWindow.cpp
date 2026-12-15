@@ -52,6 +52,7 @@
 #include "Discord/Events.hpp"
 #include "TypingIndicator.hpp"
 #include "SlowModeIndicator.hpp"
+#include "WindowPlacement.hpp"
 #include "ConnectionBanner.hpp"
 #include "ChannelTopicLine.hpp"
 #include "TrayIcon.hpp"
@@ -961,6 +962,8 @@ void MainWindow::openGuildSettings(Snowflake accountId, Snowflake guildId, Guild
     }
     window->openSection(section);
     window->setWindowState(window->windowState() & ~Qt::WindowMinimized);
+    if (!window->isVisible())
+        WindowPlacement::centerOver(window, this);
     window->show();
     window->raise();
     window->activateWindow();
@@ -3046,6 +3049,8 @@ void MainWindow::openAccountsWindow()
         accountsWindow = new AccountsWindow(session, accountsModel, this);
     }
 
+    if (!accountsWindow->isVisible())
+        WindowPlacement::centerOver(accountsWindow, this);
     accountsWindow->show();
     accountsWindow->raise();
     accountsWindow->activateWindow();
@@ -3080,6 +3085,8 @@ void MainWindow::openSettingsWindow()
                 &Core::AnimatedImageCache::setAnimationLimitMiB);
     }
 
+    if (!settingsWindow->isVisible())
+        WindowPlacement::centerOver(settingsWindow, this);
     settingsWindow->show();
     settingsWindow->raise();
     settingsWindow->activateWindow();

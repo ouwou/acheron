@@ -6,6 +6,8 @@
 #include <QMouseEvent>
 #include <QEvent>
 
+#include "UI/WindowPlacement.hpp"
+
 namespace Acheron {
 namespace UI {
 
@@ -57,7 +59,7 @@ void BasePopup::showEvent(QShowEvent *event)
 {
     if (parentWidget() && parentWidget()->window()) {
         QWidget *topLevel = parentWidget()->window();
-        setGeometry(topLevel->geometry());
+        WindowPlacement::cover(this, topLevel);
         topLevel->installEventFilter(this);
     }
     QDialog::showEvent(event);
@@ -67,7 +69,7 @@ bool BasePopup::eventFilter(QObject *obj, QEvent *event)
 {
     if (parentWidget() && obj == parentWidget()->window()) {
         if (event->type() == QEvent::Resize || event->type() == QEvent::Move) {
-            setGeometry(parentWidget()->window()->geometry());
+            WindowPlacement::cover(this, parentWidget()->window());
         }
     }
     return QDialog::eventFilter(obj, event);

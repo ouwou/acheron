@@ -68,6 +68,7 @@ set(PROJECT_SOURCES
     src/UI/TrayIcon.cpp
     src/UI/ProxyLineEdit.cpp
     src/UI/ImageViewer.cpp
+    src/UI/WindowPlacement.cpp
     src/UI/StreamPreviewPopup.cpp
     src/UI/VideoFullscreenWindow.cpp
     src/UI/Accounts/AccountsWindow.cpp
