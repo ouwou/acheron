@@ -71,6 +71,9 @@ public:
     explicit MainWindow(Core::Session *session, QWidget *parent = nullptr);
     ~MainWindow() override;
 
+    // also used when Acheron is opened again while already running (#187)
+    void showFromTray();
+
 protected:
     void closeEvent(QCloseEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -287,7 +290,6 @@ private slots:
     void openAccountsWindow();
     void openSettingsWindow();
     void applyCloseToTray();
-    void showFromTray();
     void quitFromTray();
 
 private:

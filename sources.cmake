@@ -4,6 +4,7 @@ set(PROJECT_SOURCES
     src/Core/Snowflake.cpp
     src/Core/OrderedJson.cpp
     src/Core/ProxyConfig.cpp
+    src/Core/SingleInstance.cpp
     src/Core/ClientInstance.cpp
     src/Core/Session.cpp
     src/Core/Logging.cpp
