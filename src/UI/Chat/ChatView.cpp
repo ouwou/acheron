@@ -291,6 +291,11 @@ void ChatView::mousePressEvent(QMouseEvent *event)
         auto resolved = ChatLayout::resolveLayout(this, idx);
         auto region = ChatLayout::hitTest(resolved, pos);
 
+        if (overEmbedRemoveButton(resolved, idx, pos)) {
+            clearSelection();
+            return;
+        }
+
         const auto target = region ? MediaTargets::forRegion(resolved, *region) : MediaTarget();
         if (target.isValid()) {
             clearSelection();
@@ -381,7 +386,7 @@ void ChatView::mouseMoveEvent(QMouseEvent *event)
             shape = Qt::PointingHandCursor;
         }
     }
-    if (gifs->isOverStar(pos))
+    if (gifs->isOverStar(pos) || overEmbedRemoveButton(resolved, idx, pos))
         shape = Qt::PointingHandCursor;
     if (viewport()->cursor().shape() != shape)
         viewport()->setCursor(shape);
@@ -465,6 +470,10 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
     auto region = ChatLayout::hitTest(resolved, pos);
 
     auto *chatModel = qobject_cast<ChatModel *>(model());
+    if (chatModel && !hasTextSelection() && overEmbedRemoveButton(resolved, idx, pos)) {
+        emit removeEmbedsRequested(chatModel->getActiveChannelId(), resolved.ctx.messageId);
+        return;
+    }
     if (!region || !chatModel) {
         QListView::mouseReleaseEvent(event);
         return;
@@ -978,6 +987,23 @@ bool ChatView::canDeleteMessage(const QModelIndex &index) const
 {
     Core::Snowflake authorId = index.data(ChatModel::UserIdRole).toULongLong();
     return authorId == currentUserId || canManageMessages;
+}
+
+bool ChatView::canRemoveEmbeds(const QModelIndex &index) const
+{
+    return canShowActionBar(index) && !index.data(ChatModel::IsSystemMessageRole).toBool() && canDeleteMessage(index);
+}
+
+bool ChatView::overEmbedRemoveButton(const ChatLayout::ResolvedLayout &resolved, const QModelIndex &index, const QPoint &pos) const
+{
+    if (resolved.layout.embedLayouts.isEmpty() || !canRemoveEmbeds(index))
+        return false;
+    for (int i = 0; i < resolved.layout.embedLayouts.size() && i < resolved.ctx.embeds.size(); ++i) {
+        const QRect embedRect = ChatLayout::embedShownRect(resolved.ctx.embeds[i], resolved.layout.embedLayouts[i]);
+        if (!embedRect.isNull() && ChatLayout::embedRemoveRect(embedRect).contains(pos))
+            return true;
+    }
+    return false;
 }
 
 QModelIndex ChatView::messageUnderCursor(const QPoint &globalPos) const

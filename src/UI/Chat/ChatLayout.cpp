@@ -381,6 +381,12 @@ QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout)
     return mediaOnly ? layout.imagesRect : layout.embedRect;
 }
 
+QRect embedRemoveRect(const QRect &embedRect)
+{
+    const int size = 20;
+    return QRect(embedRect.right() - size - 4, embedRect.top() + 4, size, size);
+}
+
 static QSize embedVideoDisplaySize(const EmbedData &embed)
 {
     if (!embed.videoThumbnail.isNull())

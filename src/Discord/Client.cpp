@@ -1134,6 +1134,22 @@ void Client::editMessage(Snowflake channelId, Snowflake messageId, const QString
             });
 }
 
+// removes every embed on the message for everyone, like the official client's x on an embed
+void Client::suppressEmbeds(Snowflake channelId, Snowflake messageId)
+{
+    QString endpoint = "/channels/" + QString::number(channelId) + "/messages/" +
+                       QString::number(messageId);
+
+    QJsonObject payload;
+    payload["flags"] = int(MessageFlag::SUPPRESS_EMBEDS); // the only flag a message's flags can be edited for
+
+    httpClient->patch(endpoint, payload, [channelId, messageId](const HttpResponse &response) {
+        if (!response.success)
+            qCWarning(LogDiscord) << "Failed to remove embeds from message" << messageId << "in channel"
+                                  << channelId << ":" << response.error;
+    });
+}
+
 void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
 {
     QString endpoint = "/channels/" + QString::number(channelId) + "/messages/" +
