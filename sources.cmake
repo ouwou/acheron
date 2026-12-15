@@ -39,7 +39,9 @@ set(PROJECT_SOURCES
     src/Core/Gifs/FavoriteGifs.cpp
     src/Core/Emoji/FrecencyTracker.cpp
     src/Core/Emoji/UnicodeEmojiIndex.cpp
+    src/Core/Markdown/LinkTarget.cpp
     src/Core/Markdown/Parser.cpp
+    src/Core/Markdown/Surfaces.cpp
     src/Core/Theme/Tokens.cpp
     src/Core/Theme/Manager.cpp
     src/Core/Theme/Icons.cpp
@@ -103,6 +105,7 @@ set(PROJECT_SOURCES
     src/UI/Chat/ChatDelegate.cpp
     src/UI/Chat/ChatView.cpp
     src/UI/Chat/ChatLayout.cpp
+    src/UI/Chat/MarkdownDecorations.cpp
     src/UI/Chat/InlineVideoController.cpp
     src/UI/Chat/GifPlayback.cpp
     src/UI/Chat/GifPainting.cpp

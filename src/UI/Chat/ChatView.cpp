@@ -23,6 +23,7 @@
 #include "UI/ImageViewer.hpp"
 #include "UI/Input/EmojiAutocompletePopup.hpp"
 #include "UI/Input/TextEdgeNavigation.hpp"
+#include "UI/PlainToolTip.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -113,6 +114,9 @@ static constexpr int LoadMoreThreshold = 200;
 
 ChatView::ChatView(QWidget *parent) : QListView(parent), hoveredRow(-1), hoveredChar(-1)
 {
+    relativeTimeTimer.setSingleShot(true);
+    connect(&relativeTimeTimer, &QTimer::timeout, this, &ChatView::refreshRelativeTimes);
+
     setMouseTracking(true);
     setSelectionMode(QAbstractItemView::NoSelection);
     setUniformItemSizes(false);
@@ -242,6 +246,21 @@ void ChatView::paintEvent(QPaintEvent *event)
     video->setPaintDamage(QRect());
     animator->setPaintDamage(QRegion());
     gifs->setPaintDamage(QRegion());
+    if (!relativeTimeTimer.isActive())
+        relativeTimeTimer.start(int(nextRelativeTimeRefresh.remainingTime()));
+}
+
+void ChatView::refreshRelativeTimes()
+{
+    constexpr int RefreshMs = 1000;
+    auto *chatModel = qobject_cast<ChatModel *>(model());
+    if (!chatModel || !isVisible())
+        return;
+    nextRelativeTimeRefresh.setRemainingTime(RefreshMs);
+    const QModelIndex first = indexAt(viewport()->rect().topLeft());
+    const QModelIndex last = indexAt(viewport()->rect().bottomLeft());
+    if (chatModel->refreshRelativeTimes(first.isValid() ? first.row() : 0, last.isValid() ? last.row() : chatModel->rowCount() - 1))
+        relativeTimeTimer.start(RefreshMs);
 }
 
 void ChatView::showEvent(QShowEvent *event)
@@ -330,14 +349,12 @@ void ChatView::mouseMoveEvent(QMouseEvent *event)
         if (pos.y() < textRect.top()) {
             newChar = 0;
         } else if (pos.y() > textRect.bottom()) {
-            QString content = idx.data(ChatModel::ContentRole).toString();
-            newChar = content.length();
+            newChar = ChatLayout::textLength(resolved);
         } else {
             if (pos.x() < textRect.left()) {
                 newChar = 0;
             } else if (pos.x() > textRect.right()) {
-                QString content = idx.data(ChatModel::ContentRole).toString();
-                newChar = content.length();
+                newChar = ChatLayout::textLength(resolved);
             } else {
                 newChar = ChatLayout::hitTestCharIndex(resolved, pos);
             }
@@ -370,12 +387,18 @@ void ChatView::mouseMoveEvent(QMouseEvent *event)
         viewport()->setCursor(shape);
 
     bool overReplyBar = region && region->kind == ChatLayout::HitRegion::Kind::ReplyBar;
-    if (hoveredRow != idx.row() || hoveredChar != charPos || hoveredReplyBar != overReplyBar) {
+    std::optional<std::pair<DocCacheKey, MarkdownDecorations::Hovered>> overText;
+    if (region && region->kind == ChatLayout::HitRegion::Kind::TextSpoiler)
+        overText = { region->document, { region->index, std::nullopt } };
+    else if (region && region->linkStart)
+        overText = { region->document, { std::nullopt, region->linkStart } };
+    if (hoveredRow != idx.row() || hoveredChar != charPos || hoveredReplyBar != overReplyBar || hoveredText != overText) {
         if (hoveredRow != -1)
             update(visualRect(model()->index(hoveredRow, 0)));
         hoveredRow = idx.row();
         hoveredChar = charPos;
         hoveredReplyBar = overReplyBar;
+        hoveredText = overText;
         if (hoveredRow != -1)
             update(visualRect(idx));
     }
@@ -533,6 +556,17 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
         openLink(region->url);
         break;
 
+    case Kind::EmbedSpoiler:
+        chatModel->revealEmbedSpoiler(resolved.ctx.messageId, region->index);
+        break;
+
+    case Kind::TextSpoiler:
+        if (!hasTextSelection()) {
+            chatModel->revealTextSpoiler(region->document, region->index);
+            viewport()->update(visualRect(idx));
+        }
+        break;
+
     case Kind::ReplyBar:
         if (!hasTextSelection() && resolved.ctx.replyData.referencedMessageId.isValid())
             jumpToMessage(resolved.ctx.replyData.referencedMessageId);
@@ -566,6 +600,7 @@ void ChatView::leaveEvent(QEvent *event)
     hoveredRow = -1;
     hoveredChar = -1;
     hoveredReplyBar = false;
+    hoveredText.reset();
 
     if (!video->dragging())
         video->clearHover();
@@ -604,7 +639,12 @@ bool ChatView::viewportEvent(QEvent *event)
             return true;
         }
         if (region && region->kind == ChatLayout::HitRegion::Kind::Sticker) {
-            QToolTip::showText(helpEvent->globalPos(), resolved.ctx.stickers[region->index].name, viewport(), region->rect);
+            QToolTip::showText(helpEvent->globalPos(), plainToolTip(resolved.ctx.stickers[region->index].name), viewport(), region->rect);
+            return true;
+        }
+
+        if (const QString tooltip = ChatLayout::textTooltipAt(resolved, helpEvent->pos()); !tooltip.isEmpty()) {
+            QToolTip::showText(helpEvent->globalPos(), plainToolTip(tooltip), viewport());
             return true;
         }
 
@@ -671,7 +711,7 @@ void ChatView::setReactionTooltip(ReactionTooltip tooltip)
 void ChatView::showReactionTooltip(const ReactionPill &pill, const QPoint &globalPos)
 {
     const QString text = reactionTooltip ? reactionTooltip(pill.reaction, pill.count) : QString();
-    QToolTip::showText(globalPos, text, viewport(), pill.rect);
+    QToolTip::showText(globalPos, plainToolTip(text), viewport(), pill.rect);
 }
 
 void ChatView::refreshReactionTooltip(Core::Snowflake messageId)
@@ -1439,8 +1479,9 @@ void ChatView::copySelectedText()
         QModelIndex idx = model()->index(row, 0);
         QString html = idx.data(ChatModel::HtmlRole).toString();
 
+        // has to count its characters like the document that was clicked on
         QTextDocument doc;
-        doc.setHtml(html);
+        ChatLayout::setupDocument(doc, html, font(), ChatLayout::Unwrapped);
 
         int docLength = doc.characterCount() - 1;
         int startChar = (row == start.row) ? start.index : 0;
@@ -1456,12 +1497,9 @@ void ChatView::copySelectedText()
         cursor.setPosition(startChar);
         cursor.setPosition(endChar, QTextCursor::KeepAnchor);
 
-        QString rowText = cursor.selectedText();
-        rowText.replace(QChar(0x2029), '\n');
-
         if (!selectedText.isEmpty())
             selectedText += '\n';
-        selectedText += rowText;
+        selectedText += ChatLayout::copiedText(cursor);
     }
 
     if (!selectedText.isEmpty())

@@ -222,6 +222,7 @@ struct HitRegion
         EmbedTitle,
         EmbedImage,
         EmbedVideoThumbnail,
+        EmbedSpoiler,
         EmbedDescription,
         EmbedFieldName,
         EmbedFieldValue,
@@ -230,6 +231,7 @@ struct HitRegion
 
         TextLink,
         TextCursor,
+        TextSpoiler,
         EmbedLink,
 
         ForwardOrigin,
@@ -240,6 +242,8 @@ struct HitRegion
     int index = -1;
     int subIndex = -1;
     QString url;
+    DocCacheKey document;
+    std::optional<int> linkStart;
 };
 
 struct MessageLayout
@@ -311,6 +315,7 @@ const char *systemMessageIcon(Discord::MessageType type);
 bool embedHasVideoArea(const EmbedData &embed);
 bool embedHasPlayableVideo(const EmbedData &embed);
 bool embedIsBareVideo(const EmbedData &embed);
+QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout);
 
 MessageLayout calculateMessageLayout(const LayoutContext &ctx);
 
@@ -332,7 +337,20 @@ int calculateEmbedsHeight(const QList<EmbedData> &embeds, const QFont &font, int
 
 QRect dateSeparatorRectForRow(const QRect &rowRect);
 
-QString richTextStyleSheet();
+struct EmbedText
+{
+    DocCacheKey key;
+    QString html;
+    QFont font;
+};
+
+[[nodiscard]] EmbedText embedTitle(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, const QFont &font);
+[[nodiscard]] EmbedText embedDescription(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, const QFont &font);
+[[nodiscard]] EmbedText embedFieldName(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, int fieldIndex, const QFont &font);
+[[nodiscard]] EmbedText embedFieldValue(const EmbedData &embed, Core::Snowflake messageId, int embedIndex, int fieldIndex, const QFont &font);
+
+inline constexpr int Unwrapped = -1;
+void setupEmbedDocument(QTextDocument &doc, const QString &html, const QFont &font, int textWidth);
 void setupDocument(QTextDocument &doc, const QString &htmlContent, const QFont &font,
                    int textWidth);
 QRectF charRectInDocument(const QTextDocument &doc, int charIndex);
@@ -340,7 +358,10 @@ QRectF charRectInDocument(const QTextDocument &doc, int charIndex);
 std::optional<HitRegion> hitTest(const ResolvedLayout &resolved, const QPoint &mousePos);
 
 int hitTestCharIndex(const ResolvedLayout &resolved, const QPoint &viewportPos);
-QString getLinkAt(const ResolvedLayout &resolved, const QPoint &mousePos);
+int textLength(const ResolvedLayout &resolved);
+// emoji are copied by name
+QString copiedText(const QTextCursor &selection);
+QString textTooltipAt(const ResolvedLayout &resolved, const QPoint &mousePos);
 std::optional<QRect> editedMarkerRectAt(const ResolvedLayout &resolved, const QPoint &mousePos);
 int hitTestCharIndex(const QAbstractItemView *view, const QModelIndex &index, const QPoint &viewportPos);
 

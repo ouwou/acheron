@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "Core/Markdown/Parser.hpp"
+#include "Core/Markdown/Surfaces.hpp"
 #include "Core/MessageManager.hpp"
 #include "Core/ImageManager.hpp"
 #include "Core/Theme/Manager.hpp"
@@ -92,6 +93,31 @@ static EmbedType embedTypeFromString(const QString &typeStr)
     return EmbedType::Rich;
 }
 
+static bool isRichEmbed(const Discord::Embed &embed)
+{
+    return embedTypeFromString(embed.type.hasValue() ? *embed.type : QString()) == EmbedType::Rich;
+}
+
+static QString plainEmbedHtml(const QString &text)
+{
+    return text.toHtmlEscaped().replace(QLatin1Char('\n'), QLatin1String("<br>"));
+}
+
+// the official client only reads markdown in rich embeds
+QString ChatModel::embedTitleHtml(const Discord::Embed &embed, const QString &title) const
+{
+    if (!isRichEmbed(embed) || !markdownRenderer)
+        return plainEmbedHtml(title);
+    return markdownRenderer(title, Core::Markdown::Surfaces::embedTitle(currentChannelId, embed.url.hasValue() && !embed.url->isEmpty()), Core::Markdown::HtmlLayout::Blocks);
+}
+
+QString ChatModel::embedTextHtml(const Discord::Embed &embed, const QString &text, const Core::Markdown::ParseState &surface) const
+{
+    if (!isRichEmbed(embed) || !markdownRenderer)
+        return plainEmbedHtml(text);
+    return markdownRenderer(text, surface, Core::Markdown::HtmlLayout::Blocks);
+}
+
 ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
     : QAbstractListModel(parent), imageManager(imageManager)
 {
@@ -112,9 +138,11 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
                     const QString srcPrefix = url.toString(QUrl::RemoveQuery);
                     const bool documentSize = size == QSize(Core::Markdown::InlineEmojiPx, Core::Markdown::InlineEmojiPx) ||
                                               size == QSize(Core::Markdown::JumboEmojiPx, Core::Markdown::JumboEmojiPx);
+                    const bool replySize = size == QSize(ReplyEmojiPx, ReplyEmojiPx);
                     for (int row = 0; row < messages.size(); ++row) {
                         const auto &msg = messages[row];
-                        bool found = documentSize && msg.contentMessage().parsedContentCached.contains(srcPrefix);
+                        bool found = (documentSize && msg.contentMessage().parsedContentCached.contains(srcPrefix)) ||
+                                     (replySize && msg.referencedMessage && msg.referencedMessage->replyPreviewCached.contains(srcPrefix));
                         if (documentSize && !found && embedCache.contains(msg.id)) {
                             for (const auto &embed : embedCache.value(msg.id)) {
                                 if (embed.titleParsed.contains(srcPrefix) ||
@@ -645,21 +673,9 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
                                      ? QColor::fromRgb(*embed.color)
                                      : Core::Theme::Manager::instance().color(Core::Theme::Token::EmbedDefault);
 
-                static Core::Markdown::Parser parser;
-                Core::Markdown::ParseState titleState;
-                titleState.isInline = true;
-                titleState.excludedRules.insert("link");
-                if (!data.title.isEmpty()) {
-                    auto ast = parser.parse(data.title, titleState);
-                    data.titleParsed = parser.toHtml(ast);
-                }
-
-                Core::Markdown::ParseState descriptionState;
-                descriptionState.isInline = true;
-                if (!data.description.isEmpty()) {
-                    auto ast = parser.parse(data.description, descriptionState);
-                    data.descriptionParsed = parser.toHtml(ast);
-                }
+                data.titleParsed = embedTitleHtml(embed, data.title);
+                const Core::Markdown::Surfaces::Source source{ currentChannelId, visible.webhookId.hasValue(), visible.showsHeadingsAndLists() };
+                data.descriptionParsed = embedTextHtml(embed, data.description, Core::Markdown::Surfaces::embedDescription(source));
 
                 if (embed.author.hasValue()) {
                     data.authorName =
@@ -805,20 +821,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
                         fieldData.value = field.value.hasValue() ? *field.value : QString();
                         fieldData.isInline = field.isInline.hasValue() ? *field.isInline : false;
 
-                        Core::Markdown::ParseState nameState;
-                        nameState.isInline = true;
-                        nameState.excludedRules.insert("link");
-                        if (!fieldData.name.isEmpty()) {
-                            auto ast = parser.parse(fieldData.name, nameState);
-                            fieldData.nameParsed = parser.toHtml(ast);
-                        }
-
-                        Core::Markdown::ParseState valueState;
-                        valueState.isInline = true;
-                        if (!fieldData.value.isEmpty()) {
-                            auto ast = parser.parse(fieldData.value, valueState);
-                            fieldData.valueParsed = parser.toHtml(ast);
-                        }
+                        fieldData.nameParsed = embedTitleHtml(embed, fieldData.name);
+                        fieldData.valueParsed = embedTextHtml(embed, fieldData.value, Core::Markdown::Surfaces::embedFieldValue(source));
 
                         data.fields.append(fieldData);
                     }
@@ -831,6 +835,9 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
                     result.append(data);
             }
         }
+
+        for (EmbedData &data : result)
+            data.obscuredBySpoiler = visible.contentSpoilersALink;
 
         if (!suppressImageFetch)
             embedCache[msg.id] = result;
@@ -947,6 +954,7 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
         reply.authorId = ref->author->id;
         const Discord::Message &refVisible = ref->contentMessage();
         reply.contentSnippet = refVisible.content;
+        reply.contentHtml = ref->replyPreviewCached;
         if (reply.contentSnippet.isEmpty() && refVisible.stickerItems.hasValue() && !refVisible.stickerItems->isEmpty())
             reply.contentSnippet = tr("Click to see sticker");
 
@@ -1311,6 +1319,7 @@ void ChatModel::setActiveChannel(Snowflake channelId, Snowflake guildId)
     embedCache.clear();
     forwardOriginCache.clear();
     docCache.clear();
+    textSpoilersRevealed.clear();
     pendingNonces.clear();
     erroredNonces.clear();
     uploadProgress.clear();
@@ -1318,6 +1327,7 @@ void ChatModel::setActiveChannel(Snowflake channelId, Snowflake guildId)
     previewPixmapCache.clear();
     mediaFlagsCache.clear();
     revealedSpoilers.clear();
+    revealedEmbedSpoilers.clear();
     endResetModel();
 }
 
@@ -1357,6 +1367,16 @@ void ChatModel::revealSpoiler(Snowflake attachmentId)
                 }
             }
         }
+    }
+}
+
+void ChatModel::revealEmbedSpoiler(Snowflake messageId, int embedIndex)
+{
+    revealedEmbedSpoilers.insert({ messageId, embedIndex });
+    const int row = rowForMessage(messageId);
+    if (row >= 0) {
+        const QModelIndex idx = index(row, 0);
+        emit dataChanged(idx, idx, { EmbedsRole });
     }
 }
 
@@ -1423,6 +1443,56 @@ void ChatModel::setVideoNativeSize(Snowflake attachmentId, const QSize &size)
     }
 }
 
+void ChatModel::setMarkdownRenderer(Core::Markdown::RenderFn renderer)
+{
+    markdownRenderer = std::move(renderer);
+}
+
+bool ChatModel::refreshRelativeTimes(int firstRow, int lastRow)
+{
+    using namespace Core::Markdown;
+
+    bool found = false;
+    bool changed = false;
+    const auto refresh = [&](QString &html) {
+        if (!holdsRelativeTimes(html))
+            return;
+        found = true;
+        const QString current = withCurrentRelativeTimes(html);
+        changed = changed || current != html;
+        html = current;
+    };
+
+    for (int row = qMax(firstRow, 0); row <= lastRow && row < messages.size(); ++row) {
+        Discord::Message &msg = messages[row];
+        changed = false;
+        refresh(msg.parsedContentCached);
+        if (msg.snapshotMessage)
+            refresh(msg.snapshotMessage->parsedContentCached);
+        if (msg.referencedMessage) {
+            refresh(msg.referencedMessage->parsedContentCached);
+            refresh(msg.referencedMessage->replyPreviewCached);
+        }
+        if (const auto embeds = embedCache.find(msg.id); embeds != embedCache.end()) {
+            for (EmbedData &embed : *embeds) {
+                refresh(embed.titleParsed);
+                refresh(embed.descriptionParsed);
+                for (EmbedFieldData &field : embed.fields) {
+                    refresh(field.nameParsed);
+                    refresh(field.valueParsed);
+                }
+            }
+        }
+        if (!changed)
+            continue;
+        sizeCache.remove(msg.id);
+        invalidateDocCacheForMessage(msg.id);
+        const QModelIndex idx = index(row, 0);
+        emit dataChanged(idx, idx, { HtmlRole, EmbedsRole, ReplyDataRole, CachedSizeRole });
+    }
+    return found;
+}
+
 QTextDocument *ChatModel::getCachedDocument(const DocCacheKey &key) const
 {
     return docCache.object(key);
@@ -1448,6 +1518,7 @@ void ChatModel::invalidateLayout()
 void ChatModel::invalidateDocCacheForMessage(Snowflake messageId)
 {
     docCache.remove(bodyDocKey(messageId));
+    docCache.remove(replyDocKey(messageId));
 
     // brute remove all possible entries
     for (int ei = 0; ei < 10; ++ei) {

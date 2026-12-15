@@ -241,6 +241,8 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
     chatModel->setRoleColorResolver(
             [this](Snowflake userId, Snowflake guildId) { return resolveRoleColor(userId, guildId); });
 
+    chatModel->setMarkdownRenderer([this](const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) { return renderMarkdown(text, surface, layout); });
+
     chatModel->setMentionResolver([this](const Discord::Message &msg, Snowflake guildId) {
         return currentInstance && currentInstance->chatHighlightsAsMention(msg, guildId);
     });
@@ -574,6 +576,11 @@ void MainWindow::detachInstance(Core::Snowflake accountId)
     chatView->setFavoriteGifs(nullptr);
 
     currentInstance = nullptr;
+}
+
+QString MainWindow::renderMarkdown(const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) const
+{
+    return currentInstance ? currentInstance->messages()->markdownHtml(text, surface, layout) : text.toHtmlEscaped();
 }
 
 void MainWindow::applyMessageTimeFormat()
@@ -1573,6 +1580,7 @@ void MainWindow::setupUi()
         return currentInstance->users()->getAuthorDisplayName(author, guildId);
     });
     forumModel->setRoleColorResolver([this](Snowflake userId, Snowflake guildId) { return resolveRoleColor(userId, guildId); });
+    forumModel->setMarkdownRenderer([this](const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) { return renderMarkdown(text, surface, layout); });
     forumBrowser = new ForumBrowser(rightSideWidget);
     forumBrowser->setModel(forumModel);
     forumBrowser->setVisible(false);
@@ -3368,8 +3376,8 @@ void MainWindow::showChannelTopic(Core::ClientInstance *instance, Core::Snowflak
 {
     channelTopicChannelId = channelId;
     const auto channel = instance->getChannel(channelId);
-    const QString singleLineTopic = channel ? channel->topic.valueOr(QString()).simplified() : QString();
-    channelTopicLine->setTopicHtml(singleLineTopic.isEmpty() ? QString() : instance->messages()->channelTopicHtml(singleLineTopic, channelId), instance->accountId());
+    const QString topic = channel ? channel->topic.valueOr(QString()).trimmed() : QString();
+    channelTopicLine->setTopicHtml(instance->messages()->channelTopicHtml(topic, channelId, Core::Markdown::HtmlLayout::OneLine), instance->accountId());
 }
 
 void MainWindow::refreshChannelTopic()

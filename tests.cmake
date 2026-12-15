@@ -27,13 +27,15 @@ add_unit_test(EmojiGrid
     LIBS Qt::Gui Qt::Widgets Qt::Network Qt::Svg)
 add_unit_test(FavoriteGifs src/Core/Gifs/FavoriteGifRules.cpp src/UI/Gifs/GifMasonryLayout.cpp src/Discord/CdnUrls.cpp src/Core/Snowflake.cpp)
 add_unit_test(Frecency src/Core/Emoji/FrecencyTracker.cpp)
-add_unit_test(Markdown src/Core/Markdown/Parser.cpp src/Core/EmojiSegmenter.cpp src/Core/Snowflake.cpp INCLUDES vendor/emoji-segmenter)
+add_unit_test(Markdown src/Core/Markdown/Parser.cpp src/Core/Markdown/LinkTarget.cpp src/Core/Markdown/Surfaces.cpp src/Core/Emoji/UnicodeEmojiIndex.cpp src/Core/MessageTimeFormat.cpp src/Proto/UserSettings.cpp
+    src/Core/EmojiSegmenter.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp ${PROTO_SOURCES} resources.qrc INCLUDES vendor/emoji-segmenter)
 add_unit_test(MentionSearch src/Core/MentionSearch.cpp resources.qrc)
 add_unit_test(MentionText src/UI/Input/MentionText.cpp src/Core/Snowflake.cpp LIBS Qt::Gui)
 add_unit_test(MessageQueue src/Discord/MessageQueue.cpp LIBS Qt::Network INCLUDES $<TARGET_PROPERTY:CURL::libcurl,INTERFACE_INCLUDE_DIRECTORIES>)
 add_unit_test(MessageTimeFormat src/Core/MessageTimeFormat.cpp src/Proto/UserSettings.cpp src/Core/Snowflake.cpp ${PROTO_SOURCES})
 add_unit_test(OrderedJson src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Discord/ContextProperties.cpp)
 add_unit_test(OwnStatus src/Core/Presence/OwnStatus.cpp src/Proto/UserSettings.cpp src/Core/OrderedJson.cpp src/Core/Snowflake.cpp ${PROTO_SOURCES} LIBS Qt::Network)
+add_unit_test(PlainToolTip LIBS Qt::Gui)
 add_unit_test(Proto src/Proto/FrecencySettings.cpp ${PROTO_SOURCES})
 add_unit_test(Proxy src/Core/ProxyConfig.cpp src/Core/ImageManager.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp src/Discord/Voice/Socks5UdpAssociation.cpp
     LIBS Qt::Gui Qt::Widgets Qt::Network)

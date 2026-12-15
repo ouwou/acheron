@@ -63,12 +63,6 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
     userManager = new UserManager(info.id, this);
     messageManager = new MessageManager(info.id, client, userManager, this);
-    messageManager->setChannelResolver([this](Snowflake channelId) -> QString {
-        auto ch = channelRepo.getChannel(channelId);
-        if (ch && ch->name.hasValue())
-            return ch->name.get();
-        return QString::number(channelId);
-    });
     messageManager->setChannelLinkResolver([this](const Markdown::ChannelLinkRef &ref) {
         return channelLinkParts(ref);
     });
@@ -152,6 +146,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
     connect(client, &Discord::Client::ready, this, [this](const Discord::Ready &ready) {
         gatewaySessionId = ready.sessionId;
+        applyMessageTimeFormat();
 #ifndef ACHERON_NO_VOICE
         voiceManager->setGatewaySessionId(gatewaySessionId);
 #endif
@@ -312,6 +307,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(client, &Discord::Client::userSettingsProtoUpdated, favoriteGifManager, &FavoriteGifs::onUserSettingsProtoUpdated);
     connect(client, &Discord::Client::frecencySettingsReceived, favoriteGifManager, &FavoriteGifs::onFrecencySettingsReceived);
 
+    connect(client, &Discord::Client::settingsChanged, this, &ClientInstance::applyMessageTimeFormat);
     connect(client, &Discord::Client::settingsChanged, this, [this]() { ownStatusManager->handleSettingsChanged(client->getSettings()); });
     connect(client, &Discord::Client::resumed, ownStatusManager, &OwnStatus::handleResumed);
     connect(client, &Discord::Client::reconnecting, ownStatusManager, &OwnStatus::handleReconnecting);
@@ -1288,45 +1284,49 @@ static Markdown::ChannelLinkPart channelLinkPart(const Discord::Channel &channel
 QList<Markdown::ChannelLinkPart> ClientInstance::channelLinkParts(const Markdown::ChannelLinkRef &ref)
 {
     using Part = Markdown::ChannelLinkPart;
+    using Discord::ChannelType;
 
-    auto source = channelRepo.getChannel(ref.sourceChannelId);
-    Snowflake sourceGuildId = source && source->guildId.hasValue() ? source->guildId.get() : Snowflake::Invalid;
-    bool hasMessage = ref.messageId.isValid();
+    const auto source = getChannel(ref.sourceChannelId);
+    const Snowflake sourceGuildId = source ? source->guildId.valueOr(Snowflake::Invalid) : Snowflake::Invalid;
+    const bool hasMessage = ref.messageId.isValid();
 
-    auto channel = channelRepo.getChannel(ref.channelId);
+    auto channel = getChannel(ref.channelId);
+    if (!channel && ref.parentId.isValid())
+        channel = getChannel(ref.parentId);
     if (!channel) {
-        QList<Part> parts;
-        if (ref.guildId.isValid()) {
-            auto guild = guildRepo.getGuild(ref.guildId);
-            if (!guild)
-                return {};
-            if (ref.guildId != sourceGuildId)
-                parts.append({ {}, guild->name.get() });
-        }
-        parts.append({ "hash", QObject::tr("unknown"), true });
-        return parts;
+        const Part unknown{ "hash", tr("unknown"), true };
+        const auto guild = ref.guildId.isValid() && ref.guildId != sourceGuildId ? guildRepo.getGuild(ref.guildId) : std::nullopt;
+        if (guild)
+            return { { {}, guild->name.get() }, unknown };
+        return { unknown };
     }
 
-    if (!channel->guildId.hasValue())
-        return {};
-    auto guild = guildRepo.getGuild(channel->guildId.get());
+    const bool isPrivate = channel->type == ChannelType::DM || channel->type == ChannelType::GROUP_DM;
+    if (isPrivate)
+        return { { "hash", userManager->getPrivateChannelName(*channel) }, { "message", {} } };
+
+    const Snowflake guildId = channel->guildId.valueOr(Snowflake::Invalid);
+    const auto guild = guildId.isValid() ? guildRepo.getGuild(guildId) : std::nullopt;
     if (!guild)
         return {};
 
-    if (!permissionManager->hasChannelPermission(accountId(), ref.channelId, Discord::Permission::VIEW_CHANNEL))
-        return { { "locked", QObject::tr("No Access") } };
+    if (!permissionManager->hasChannelPermission(accountId(), channel->id, Discord::Permission::VIEW_CHANNEL))
+        return { { "locked", tr("No Access") } };
 
-    bool isForumPost = channel->isThread() && channel->parentId.hasValue() && isForumParent(channel->parentId.get());
+    if (channel->type == ChannelType::GUILD_CATEGORY)
+        return { Part{ .text = QLatin1Char('#') + channel->name.valueOr(QString()), .plain = true } };
+
+    const bool isForumPost = channel->isThread() && channel->parentId.hasValue() && isForumParent(channel->parentId.get());
 
     Part channelPart = channelLinkPart(*channel);
     if (isForumPost)
         channelPart.icon = "post";
-    Part messagePart{ isForumPost ? "post" : "message", {} };
-    Part guildPart{ {}, guild->name.get() };
+    const Part messagePart{ isForumPost ? "post" : "message", {} };
+    const Part guildPart{ {}, guild->name.get() };
 
-    bool sameGuild = channel->guildId.get() == sourceGuildId;
+    const bool sameGuild = guildId == sourceGuildId;
     if (sameGuild && hasMessage) {
-        auto forum = isForumPost ? channelRepo.getChannel(channel->parentId.get()) : std::nullopt;
+        const auto forum = isForumPost ? getChannel(channel->parentId.get()) : std::nullopt;
         if (forum)
             return { channelLinkPart(*forum), channelPart };
         return { channelPart, messagePart };
@@ -1336,6 +1336,11 @@ QList<Markdown::ChannelLinkPart> ClientInstance::channelLinkParts(const Markdown
     if (hasMessage)
         return { guildPart, isForumPost ? channelPart : messagePart };
     return { guildPart, channelPart };
+}
+
+void ClientInstance::applyMessageTimeFormat()
+{
+    messageManager->setMessageTimeFormat(MessageTimeFormat::forAccount(client->getSettings()));
 }
 
 void ClientInstance::onMessagesReceived(const MessageRequestResult &result)
