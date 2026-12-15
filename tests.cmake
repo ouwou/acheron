@@ -13,6 +13,7 @@ endfunction()
 set(PROTO_SOURCES src/Proto/ProtoReader.cpp src/Proto/ProtoWriter.cpp src/Core/Logging.cpp)
 
 add_unit_test(AutomaticGainControl src/Core/Audio/AutomaticGainControl.cpp)
+add_unit_test(BasePopup src/UI/Dialogs/BasePopup.cpp src/UI/WindowPlacement.cpp LIBS Qt::Gui Qt::Widgets)
 add_unit_test(Calls src/Core/Calls/CallStore.cpp src/Core/OrderedJson.cpp src/Core/Snowflake.cpp LIBS Qt::Gui Qt::Network)
 add_unit_test(CallTiles src/UI/Call/CallTileModel.cpp src/Core/Snowflake.cpp)
 add_unit_test(CdnUrls src/Discord/CdnUrls.cpp src/Core/Snowflake.cpp)
