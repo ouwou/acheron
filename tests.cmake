@@ -54,6 +54,8 @@ if(TARGET ffmpeg)
 endif()
 
 if(ENABLE_VOICE)
+    add_unit_test(AudioPipeline src/Core/Audio/AudioPipeline.cpp src/Core/Audio/IAudioBackend.hpp src/Core/Audio/NoiseSuppressor.cpp src/Core/Audio/AutomaticGainControl.cpp
+        src/Core/Audio/OpusDecoder.cpp src/Core/Audio/JitterBuffer.cpp src/Core/Audio/AudioMixer.cpp LIBS acheron_media)
     add_unit_test(BrowserHeaders src/Discord/HttpClient.cpp src/Discord/RequestWorker.cpp src/Discord/ContextProperties.cpp LIBS acheron_media)
     add_unit_test(Sounds src/Core/Audio/Sounds.cpp src/Core/Audio/MiniaudioImpl.cpp sounds.qrc INCLUDES vendor/miniaudio)
 

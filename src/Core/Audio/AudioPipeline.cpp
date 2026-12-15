@@ -23,6 +23,7 @@ namespace Audio {
 namespace {
 
 static_assert(NoiseSuppressor::BLOCK_SAMPLES == AutomaticGainControl::BLOCK_SAMPLES);
+constexpr int VOICE_BLOCK_MS = NoiseSuppressor::BLOCK_SAMPLES * 1000 / AUDIO_SAMPLE_RATE;
 
 quint64 speakerKey(quint32 source, quint32 ssrc)
 {
@@ -109,7 +110,7 @@ void AudioPipeline::stop()
     audioBackend = nullptr;
 
     isSpeaking = false;
-    vadHoldoffCounter = 0;
+    msSinceVoice = VOICE_HOLD_MS;
 
     qCDebug(LogVoice) << "Audio pipeline stopped";
 }
@@ -133,7 +134,7 @@ void AudioPipeline::stopCapture()
     if (isSpeaking) {
         sendTrailingSilence();
         isSpeaking = false;
-        vadHoldoffCounter = 0;
+        msSinceVoice = VOICE_HOLD_MS;
         emit speakingChanged(false);
     }
 }
@@ -393,25 +394,24 @@ void AudioPipeline::onAudioCaptured(const QByteArray &pcmData)
             automaticGainControl->process(samples + block * NoiseSuppressor::BLOCK_SAMPLES * AUDIO_CHANNELS, AUDIO_CHANNELS, voiceProbs[block]);
     }
 
-    bool voiceDetected;
-    if (useRnnoiseVad && voiceProb >= 0.0f)
-        voiceDetected = voiceProb > vadProbabilityThreshold;
-    else
-        voiceDetected = rmsVoice;
+    const auto hear = [this](bool voice, int durationMs) { msSinceVoice = voice ? 0 : std::min(msSinceVoice + durationMs, VOICE_HOLD_MS); };
+    if (useRnnoiseVad && voiceProb >= 0.0f) {
+        for (const float blockProb : voiceProbs)
+            hear(blockProb > vadProbabilityThreshold, VOICE_BLOCK_MS);
+    } else {
+        hear(rmsVoice, AUDIO_FRAME_DURATION_MS);
+    }
 
     if (rmsThrottleTimer.elapsed() >= RMS_EMIT_INTERVAL_MS) {
         emit audioLevelChanged(rms);
         rmsThrottleTimer.restart();
     }
 
-    if (voiceDetected) {
-        vadHoldoffCounter = vadHoldoffFrames;
+    if (msSinceVoice < VOICE_HOLD_MS) {
         if (!isSpeaking) {
             isSpeaking = true;
             emit speakingChanged(true);
         }
-    } else if (vadHoldoffCounter > 0) {
-        vadHoldoffCounter--;
     } else if (isSpeaking) {
         sendTrailingSilence();
         isSpeaking = false;

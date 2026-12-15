@@ -111,8 +111,7 @@ private:
     bool deafened = false;
     bool isSpeaking = false;
     float vadThreshold = 100.0f;
-    int vadHoldoffFrames = 25;
-    int vadHoldoffCounter = 0;
+    int msSinceVoice = VOICE_HOLD_MS;
 
     bool noiseSuppressionEnabled = true;
 #ifdef ACHERON_HAVE_RNNOISE
@@ -137,6 +136,8 @@ private:
     QHash<Snowflake, qint64> lastVoiceMs;
 
     static constexpr int TRAILING_SILENCE_FRAMES = 5;
+    // the official client stops sending 250 ms after the last 10 ms of voice
+    static constexpr int VOICE_HOLD_MS = 250;
     // packets come every 20 ms while someone talks, so this long without one means they vanished without the closing silence
     static constexpr qint64 REMOTE_SPEAKING_HOLD_MS = 500;
     static constexpr qint64 RMS_EMIT_INTERVAL_MS = 60;
