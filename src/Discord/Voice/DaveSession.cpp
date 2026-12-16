@@ -3,16 +3,38 @@
 #include <algorithm>
 #include <utility>
 
-#include "VoiceEnums.hpp"
 #include "Core/Logging.hpp"
 
 namespace Acheron {
 namespace Discord {
 namespace Voice {
 
+namespace {
+
+constexpr uint64_t NEW_GROUP_EPOCH = 1;
+constexpr int MAX_CONSECUTIVE_INVALID_MESSAGES = 5;
+
+QByteArray toByteArray(const std::vector<uint8_t> &bytes)
+{
+    return QByteArray(reinterpret_cast<const char *>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+}
+
+std::vector<uint8_t> toBytes(const QByteArray &bytes)
+{
+    return std::vector<uint8_t>(bytes.begin(), bytes.end());
+}
+
+} // namespace
+
+bool bringsNewKeys(const discord::dave::RosterMap &changes)
+{
+    return std::any_of(changes.begin(), changes.end(), [](const auto &member) { return !member.second.empty(); });
+}
+
 DaveSession::DaveSession(Core::Snowflake channelId, Core::Snowflake userId,
                          const QHash<quint32, uint64_t> &ssrcMap, QObject *parent)
     : QObject(parent),
+      daveEncryptor(discord::dave::CreateEncryptor()),
       channelId(channelId),
       userId(userId),
       ssrcMap(ssrcMap)
@@ -28,220 +50,234 @@ DaveSession::DaveSession(Core::Snowflake channelId, Core::Snowflake userId,
 
 DaveSession::~DaveSession() = default;
 
-void DaveSession::init(uint16_t version)
+void DaveSession::init(uint16_t protocolVersion)
 {
-    protocolVersion = version;
-    pendingProtocolVersion = version;
-    reinit();
-}
+    qCInfo(LogDave) << "DAVE protocol init: channel =" << channelId << "protocol version =" << protocolVersion;
 
-void DaveSession::reinit()
-{
-    daveEnabled = false;
-    daveDowngraded = false;
-
-    connectedUserIds.insert(std::to_string(static_cast<uint64_t>(userId)));
-
-    qCInfo(LogDave) << "Initializing DAVE session: channel =" << channelId
-                    << "protocol version =" << protocolVersion
-                    << "connectedUsers =" << connectedUserIds.size();
-
-    mlsSession->Init(
-            protocolVersion,
-            static_cast<uint64_t>(channelId),
-            std::to_string(static_cast<uint64_t>(userId)),
-            transientKey);
-
-    daveDecryptors.clear();
-    pendingTransitionReady = false;
-
-    daveEncryptor = discord::dave::CreateEncryptor();
-    if (localSsrc != 0)
-        daveEncryptor->AssignSsrcToCodec(localSsrc, discord::dave::Codec::Opus);
-    for (const auto &[ssrc, codec] : localVideoCodecs)
-        daveEncryptor->AssignSsrcToCodec(ssrc, codec);
-
-    auto keyPackage = mlsSession->GetMarshalledKeyPackage();
-    if (!keyPackage.empty()) {
-        QByteArray data(reinterpret_cast<const char *>(keyPackage.data()), keyPackage.size());
-        qCInfo(LogDave) << "Sending MLS key package, size =" << data.size();
-        emit sendKeyPackage(static_cast<int>(VoiceOpCode::DAVE_MLS_KEY_PACKAGE), data);
-    }
-}
-
-void DaveSession::onExternalSenderPackage(const QByteArray &payload)
-{
-    qCInfo(LogDave) << "Received external sender package, size =" << payload.size();
-
-    std::vector<uint8_t> data(payload.begin(), payload.end());
-    mlsSession->SetExternalSender(data);
-}
-
-void DaveSession::onProposals(const QByteArray &payload)
-{
-    qCInfo(LogDave) << "Received proposals, size =" << payload.size()
-                    << "connectedUsers =" << connectedUserIds.size();
-
-    std::vector<uint8_t> data(payload.begin(), payload.end());
-    auto response = mlsSession->ProcessProposals(std::move(data), connectedUserIds);
-
-    if (response) {
-        QByteArray commitWelcome(reinterpret_cast<const char *>(response->data()), response->size());
-        qCInfo(LogDave) << "Sending commit+welcome, size =" << commitWelcome.size();
-        emit sendCommitWelcome(
-                static_cast<int>(VoiceOpCode::DAVE_MLS_COMMIT_WELCOME), commitWelcome);
-    }
-}
-
-bool bringsNewKeys(const discord::dave::RosterMap &changes)
-{
-    return std::any_of(changes.begin(), changes.end(), [](const auto &member) { return !member.second.empty(); });
-}
-
-void DaveSession::onAnnounceCommitTransition(const QByteArray &payload)
-{
-    if (payload.size() < 2)
+    if (protocolVersion == discord::dave::kDisabledVersion) {
+        onPrepareTransition(discord::dave::kInitTransitionId, protocolVersion);
         return;
+    }
+    prepareEpoch(NEW_GROUP_EPOCH, protocolVersion);
+    sendNewKeyPackage();
+}
 
-    const auto *raw = reinterpret_cast<const uint8_t *>(payload.constData());
-    int transitionId = (raw[0] << 8) | raw[1];
-    pendingTransitionId = transitionId;
+void DaveSession::onExternalSenderPackage(const QByteArray &package)
+{
+    qCInfo(LogDave) << "Received external sender package, size =" << package.size();
+    mlsSession->SetExternalSender(toBytes(package));
+}
 
-    qCDebug(LogDave) << "Received announce commit transition: transitionId ="
-                     << transitionId << "size =" << payload.size();
+void DaveSession::onProposals(const QByteArray &proposals)
+{
+    qCInfo(LogDave) << "Received proposals, size =" << proposals.size();
 
-    std::vector<uint8_t> data(payload.begin() + 2, payload.end());
-    auto result = mlsSession->ProcessCommit(std::move(data));
+    const std::optional<std::vector<uint8_t>> commitWelcome = mlsSession->ProcessProposals(toBytes(proposals));
+    if (!commitWelcome)
+        return;
+    qCInfo(LogDave) << "Sending commit+welcome, size =" << commitWelcome->size();
+    emit sendCommitWelcome(toByteArray(*commitWelcome));
+}
 
-    if (auto *roster = std::get_if<discord::dave::RosterMap>(&result)) {
-        qCInfo(LogDave) << "ProcessCommit succeeded, roster size =" << roster->size();
-        pendingTransitionReady = true;
-        pendingTransitionBringsKeys = pendingTransitionBringsKeys || bringsNewKeys(*roster);
-        emit sendReadyForTransition(transitionId);
-        if (transitionId == 0)
-            completeTransition();
-    } else if (std::holds_alternative<discord::dave::failed_t>(result)) {
-        qCWarning(LogDave) << "ProcessCommit failed (hard reject)";
-        emit sendInvalidCommitWelcome(transitionId);
-    } else {
+void DaveSession::onAnnounceCommitTransition(TransitionId transitionId, const QByteArray &commit)
+{
+    qCInfo(LogDave) << "Received MLS commit for transition" << transitionId << "size =" << commit.size();
+
+    const discord::dave::RosterVariant result = mlsSession->ProcessCommit(toBytes(commit));
+    if (std::holds_alternative<discord::dave::ignored_t>(result)) {
         qCDebug(LogDave) << "ProcessCommit ignored (soft reject)";
-    }
-}
-
-void DaveSession::onWelcome(const QByteArray &payload)
-{
-    if (payload.size() < 2)
         return;
-
-    const auto *raw = reinterpret_cast<const uint8_t *>(payload.constData());
-    int transitionId = (raw[0] << 8) | raw[1];
-    pendingTransitionId = transitionId;
-
-    qCInfo(LogDave) << "Received welcome: transitionId =" << transitionId
-                    << "size =" << payload.size()
-                    << "connectedUsers =" << connectedUserIds.size();
-
-    std::vector<uint8_t> data(payload.begin() + 2, payload.end());
-    auto roster = mlsSession->ProcessWelcome(std::move(data), connectedUserIds);
-
-    if (roster) {
-        qCInfo(LogDave) << "ProcessWelcome succeeded, roster size =" << roster->size();
-        pendingTransitionReady = true;
-        pendingTransitionBringsKeys = true;
-        emit sendReadyForTransition(transitionId);
-        if (transitionId == 0)
-            completeTransition();
-    } else {
-        qCWarning(LogDave) << "ProcessWelcome failed";
-        emit sendInvalidCommitWelcome(transitionId);
     }
+
+    const auto *roster = std::get_if<discord::dave::RosterMap>(&result);
+    if (!roster) {
+        qCWarning(LogDave) << "Failed to process MLS commit for transition" << transitionId;
+        if (flagInvalidCommitWelcome(transitionId))
+            init(mlsSession->GetProtocolVersion());
+        return;
+    }
+
+    qCInfo(LogDave) << "ProcessCommit succeeded, roster changes =" << roster->size();
+    prepareTransition(transitionId, mlsSession->GetProtocolVersion(), bringsNewKeys(*roster));
+    consecutiveInvalidMessages = 0;
+    emit joinedGroup();
+    maybeSendReadyForTransition(transitionId);
 }
 
-void DaveSession::onPrepareTransition(int version, int transitionId)
+void DaveSession::onWelcome(TransitionId transitionId, const QByteArray &welcome)
 {
-    qCInfo(LogDave) << "Prepare transition: version =" << version
-                    << "transitionId =" << transitionId;
+    qCInfo(LogDave) << "Received MLS welcome for transition" << transitionId << "size =" << welcome.size();
 
-    pendingTransitionId = transitionId;
+    const std::optional<discord::dave::RosterMap> roster = mlsSession->ProcessWelcome(toBytes(welcome));
+    if (!roster) {
+        qCWarning(LogDave) << "Failed to process MLS welcome for transition" << transitionId;
+        if (flagInvalidCommitWelcome(transitionId))
+            sendNewKeyPackage();
+        return;
+    }
 
-    pendingProtocolVersion = static_cast<uint16_t>(version);
+    qCInfo(LogDave) << "ProcessWelcome succeeded, roster size =" << roster->size();
+    prepareTransition(transitionId, mlsSession->GetProtocolVersion(), true);
+    consecutiveInvalidMessages = 0;
+    emit joinedGroup();
+    maybeSendReadyForTransition(transitionId);
+}
 
+void DaveSession::onPrepareTransition(TransitionId transitionId, uint16_t protocolVersion)
+{
+    qCInfo(LogDave) << "Preparing DAVE protocol transition" << transitionId << "protocol version =" << protocolVersion;
+
+    if (transitionId == discord::dave::kInitTransitionId) {
+        preparedTransitions.clear();
+        latestPrepared.reset();
+        latestExecuted.reset();
+    }
+    prepareTransition(transitionId, protocolVersion, false);
+    maybeSendReadyForTransition(transitionId);
+}
+
+void DaveSession::onExecuteTransition(TransitionId transitionId)
+{
+    qCInfo(LogDave) << "Executing DAVE protocol transition" << transitionId;
+    executeTransition(transitionId);
+}
+
+void DaveSession::onPrepareEpoch(uint64_t epoch, uint16_t protocolVersion)
+{
+    prepareEpoch(epoch, protocolVersion);
+    if (epoch == NEW_GROUP_EPOCH)
+        sendNewKeyPackage();
+}
+
+void DaveSession::prepareEpoch(uint64_t epoch, uint16_t protocolVersion)
+{
+    qCInfo(LogDave) << "Preparing secure frames epoch" << epoch << "protocol version =" << protocolVersion;
+
+    if (epoch != NEW_GROUP_EPOCH) {
+        mlsSession->SetProtocolVersion(protocolVersion);
+        return;
+    }
+    mlsSession->Init(protocolVersion, static_cast<uint64_t>(channelId), std::to_string(static_cast<uint64_t>(userId)), transientKey);
+    latestPreparedVersion = protocolVersion;
+    emit daveStateChanged(isDaveEnabled());
+}
+
+// receivers move to the new keys right away, our own sending waits for the execute
+void DaveSession::prepareTransition(TransitionId transitionId, uint16_t protocolVersion, bool bringsKeys)
+{
+    for (auto &[ssrc, decryptor] : daveDecryptors)
+        setUpDecryptor(ssrc, *decryptor, protocolVersion);
+
+    preparedTransitions.try_emplace(transitionId, PreparedTransition{ protocolVersion, bringsKeys });
+    if (transitionId == discord::dave::kInitTransitionId)
+        executeTransition(transitionId);
+
+    latestPrepared = transitionId;
+    latestPreparedVersion = protocolVersion;
+}
+
+void DaveSession::executeTransition(TransitionId transitionId)
+{
+    if (isOutsidePreparedRange(transitionId)) {
+        qCWarning(LogDave) << "Transition" << transitionId << "is outside the range (" << *latestExecuted << "-" << *latestPrepared << "], ignoring";
+        return;
+    }
+    const auto executing = preparedTransitions.find(transitionId);
+    if (executing == preparedTransitions.end()) {
+        qCWarning(LogDave) << "Transition" << transitionId << "not found, ignoring";
+        return;
+    }
+    const PreparedTransition transition = executing->second;
+    preparedTransitions.erase(executing);
+
+    if (transition.protocolVersion == discord::dave::kDisabledVersion) {
+        qCInfo(LogDave) << "Resetting MLS session since DAVE protocol is disabled";
+        mlsSession->Reset();
+    }
+
+    std::unique_ptr<discord::dave::IKeyRatchet> ownRatchet = keyRatchetOf(static_cast<uint64_t>(userId), transition.protocolVersion);
+    qCInfo(LogDave) << "Setting encryptor key ratchet from transition" << transitionId << "for protocol version" << transition.protocolVersion;
+    daveEncryptor->SetPassthroughMode(!ownRatchet && transition.protocolVersion == discord::dave::kDisabledVersion);
+    daveEncryptor->SetKeyRatchet(std::move(ownRatchet));
+    emit daveStateChanged(isDaveEnabled());
+
+    bool bringsKeys = transition.bringsKeys;
+    if (latestExecuted) {
+        for (auto it = preparedTransitions.begin(); it != preparedTransitions.end();) {
+            if (isAfterLastExecuted(it->first, transitionId)) {
+                bringsKeys = bringsKeys || it->second.bringsKeys;
+                it = preparedTransitions.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+    latestExecuted = transitionId;
+
+    if (bringsKeys)
+        emit newKeysNeedKeyframe();
+}
+
+// ids wrap, so only (last executed, last prepared] can still be executed
+bool DaveSession::isOutsidePreparedRange(TransitionId transitionId) const
+{
+    if (transitionId == discord::dave::kInitTransitionId || !latestExecuted || !latestPrepared)
+        return false;
+    const TransitionId executed = *latestExecuted;
+    const TransitionId prepared = *latestPrepared;
+    if (prepared >= executed)
+        return transitionId <= executed || transitionId > prepared;
+    return transitionId > prepared && transitionId <= executed;
+}
+
+bool DaveSession::isAfterLastExecuted(TransitionId candidate, TransitionId executing) const
+{
+    const TransitionId executed = *latestExecuted;
+    if (executing >= executed)
+        return candidate > executed && candidate <= executing;
+    return candidate > executed || candidate <= executing;
+}
+
+void DaveSession::maybeSendReadyForTransition(TransitionId transitionId)
+{
+    if (transitionId == discord::dave::kInitTransitionId)
+        return;
     emit sendReadyForTransition(transitionId);
 }
 
-void DaveSession::onExecuteTransition(int transitionId)
+bool DaveSession::flagInvalidCommitWelcome(TransitionId transitionId)
 {
-    qCInfo(LogDave) << "Execute transition: transitionId =" << transitionId;
-
-    if (pendingProtocolVersion != protocolVersion) {
-        protocolVersion = pendingProtocolVersion;
-        if (protocolVersion == 0) {
-            qCInfo(LogDave) << "DAVE downgrade to version 0, disabling";
-            daveEnabled = false;
-            daveDowngraded = true;
-            emit daveStateChanged(false);
-            return;
-        }
+    if (++consecutiveInvalidMessages >= MAX_CONSECUTIVE_INVALID_MESSAGES) {
+        qCWarning(LogDave) << consecutiveInvalidMessages << "consecutive invalid MLS commit/welcome messages";
+        emit repeatedInvalidCommitWelcomes(std::exchange(consecutiveInvalidMessages, 0));
+        return false;
     }
-
-    if (!pendingTransitionReady) {
-        qCWarning(LogDave) << "Execute transition" << transitionId
-                           << "but no pending commit/welcome, reinitializing DAVE session";
-        reinit();
-        return;
-    }
-
-    completeTransition();
+    qCInfo(LogDave) << "Flagging invalid MLS commit/welcome for transition" << transitionId;
+    emit sendInvalidCommitWelcome(transitionId);
+    return true;
 }
 
-void DaveSession::completeTransition()
+void DaveSession::sendNewKeyPackage()
 {
-    if (!pendingTransitionReady) {
-        qCWarning(LogDave) << "completeTransition but no pending commit/welcome!";
+    const std::vector<uint8_t> keyPackage = mlsSession->GetMarshalledKeyPackage();
+    if (keyPackage.empty())
         return;
-    }
-    pendingTransitionReady = false;
-
-    auto selfRatchet = mlsSession->GetKeyRatchet(std::to_string(userId));
-    if (selfRatchet) {
-        daveEncryptor->SetKeyRatchet(std::move(selfRatchet));
-        qCInfo(LogDave) << "Refreshed encryptor key ratchet for new epoch";
-    } else {
-        qCWarning(LogDave) << "Could not get own key ratchet from MLS session";
-    }
-
-    for (auto &[ssrc, dec] : daveDecryptors) {
-        auto it = ssrcMap.constFind(ssrc);
-        if (it == ssrcMap.constEnd())
-            continue;
-        auto ratchet = mlsSession->GetKeyRatchet(std::to_string(it.value()));
-        if (ratchet) {
-            dec->TransitionToKeyRatchet(std::move(ratchet));
-            qCDebug(LogDave) << "Refreshed decryptor key ratchet for SSRC =" << ssrc;
-        }
-    }
-
-    if (!daveEnabled) {
-        daveEnabled = true;
-        daveDowngraded = false;
-        qCInfo(LogDave) << "DAVE encryption enabled";
-    }
-
-    emit daveStateChanged(true);
-    if (std::exchange(pendingTransitionBringsKeys, false))
-        emit newKeysNeedKeyframe();
-
-    pendingTransitionId = -1;
+    qCInfo(LogDave) << "Sending MLS key package, size =" << keyPackage.size();
+    emit sendKeyPackage(toByteArray(keyPackage));
 }
 
-void DaveSession::onPrepareEpoch(int version, int epoch)
+std::unique_ptr<discord::dave::IKeyRatchet> DaveSession::keyRatchetOf(uint64_t user, uint16_t protocolVersion) const
 {
-    qCInfo(LogDave) << "Prepare epoch: version =" << version << "epoch =" << epoch;
+    if (protocolVersion == discord::dave::kDisabledVersion)
+        return nullptr;
+    return mlsSession->GetKeyRatchet(std::to_string(user));
+}
 
-    if (epoch == 1) {
-        protocolVersion = static_cast<uint16_t>(version);
-        reinit();
-    }
+void DaveSession::setUpDecryptor(quint32 ssrc, discord::dave::IDecryptor &decryptor, uint16_t protocolVersion)
+{
+    const auto user = ssrcMap.constFind(ssrc);
+    decryptor.TransitionToPassthroughMode(protocolVersion == discord::dave::kDisabledVersion);
+    decryptor.TransitionToKeyRatchet(user == ssrcMap.constEnd() ? nullptr : keyRatchetOf(user.value(), protocolVersion));
 }
 
 size_t DaveSession::maxCiphertextSize(discord::dave::MediaType type, size_t frameSize)
@@ -278,92 +314,73 @@ std::optional<size_t> DaveSession::decrypt(discord::dave::MediaType type, quint3
     return std::nullopt;
 }
 
+bool DaveSession::isDaveEnabled() const
+{
+    return !daveEncryptor->IsPassthroughMode() && daveEncryptor->HasKeyRatchet();
+}
+
+bool DaveSession::awaitsKeys() const
+{
+    return !daveEncryptor->IsPassthroughMode() && !daveEncryptor->HasKeyRatchet();
+}
+
 discord::dave::IDecryptor *DaveSession::decryptorFor(quint32 ssrc)
 {
     auto it = daveDecryptors.find(ssrc);
     if (it != daveDecryptors.end())
         return it->second.get();
 
-    const auto user = ssrcMap.constFind(ssrc);
-    const uint64_t uid = user == ssrcMap.constEnd() ? 0 : user.value();
-
-    auto decryptor = discord::dave::CreateDecryptor();
-
-    bool hasRatchet = false;
-    if (uid != 0) {
-        auto keyRatchet = mlsSession->GetKeyRatchet(std::to_string(uid));
-        if (keyRatchet) {
-            decryptor->TransitionToKeyRatchet(std::move(keyRatchet));
-            hasRatchet = true;
-        }
-    }
-
-    auto *ptr = decryptor.get();
-    daveDecryptors.emplace(ssrc, std::move(decryptor));
-
-    qCDebug(LogDave) << "Created decryptor for SSRC =" << ssrc
-                     << "hasRatchet =" << hasRatchet;
-    return ptr;
+    std::unique_ptr<discord::dave::IDecryptor> decryptor = discord::dave::CreateDecryptor();
+    setUpDecryptor(ssrc, *decryptor, latestPreparedVersion);
+    qCDebug(LogDave) << "Created decryptor for SSRC =" << ssrc << "known user =" << ssrcMap.contains(ssrc);
+    return daveDecryptors.emplace(ssrc, std::move(decryptor)).first->second.get();
 }
 
 void DaveSession::setLocalSsrc(quint32 ssrc)
 {
-    localSsrc = ssrc;
-    if (daveEncryptor)
-        daveEncryptor->AssignSsrcToCodec(ssrc, discord::dave::Codec::Opus);
+    daveEncryptor->AssignSsrcToCodec(ssrc, discord::dave::Codec::Opus);
 }
 
 void DaveSession::setLocalVideoCodec(quint32 ssrc, discord::dave::Codec codec)
 {
-    localVideoCodecs[ssrc] = codec;
-    if (daveEncryptor)
-        daveEncryptor->AssignSsrcToCodec(ssrc, codec);
+    daveEncryptor->AssignSsrcToCodec(ssrc, codec);
 }
 
-void DaveSession::addConnectedUser(const std::string &id)
+void DaveSession::addUser(Core::Snowflake user)
 {
-    connectedUserIds.insert(id);
+    mlsSession->AddRecognizedUser(std::to_string(static_cast<uint64_t>(user)));
 }
 
-void DaveSession::removeConnectedUser(const std::string &id)
+void DaveSession::removeUser(Core::Snowflake user)
 {
-    connectedUserIds.erase(id);
-
-    uint64_t uid = std::stoull(id);
+    mlsSession->RemoveRecognizedUser(std::to_string(static_cast<uint64_t>(user)));
     for (auto it = ssrcMap.constBegin(); it != ssrcMap.constEnd(); ++it) {
-        if (it.value() == uid)
+        if (it.value() == static_cast<uint64_t>(user))
             daveDecryptors.erase(it.key());
     }
 }
 
-void DaveSession::getPairwiseFingerprint(const std::string &userId, FingerprintCallback callback) const
+void DaveSession::onSsrcAssigned(quint32 ssrc)
 {
-    if (!mlsSession || !daveEnabled) {
+    const auto decryptor = daveDecryptors.find(ssrc);
+    if (decryptor != daveDecryptors.end())
+        setUpDecryptor(ssrc, *decryptor->second, latestPreparedVersion);
+}
+
+void DaveSession::getPairwiseFingerprint(const std::string &user, FingerprintCallback callback) const
+{
+    if (!isDaveEnabled()) {
         callback({});
         return;
     }
-
-    mlsSession->GetPairwiseFingerprint(0, userId, std::move(callback));
+    mlsSession->GetPairwiseFingerprint(0, user, std::move(callback));
 }
 
 std::vector<uint8_t> DaveSession::lastEpochAuthenticator() const
 {
-    if (!mlsSession || !daveEnabled)
+    if (!isDaveEnabled())
         return {};
     return mlsSession->GetLastEpochAuthenticator();
-}
-
-void DaveSession::applyKeyRatchetForSsrc(quint32 ssrc, uint64_t uid)
-{
-    auto it = daveDecryptors.find(ssrc);
-    if (it == daveDecryptors.end())
-        return;
-
-    auto keyRatchet = mlsSession->GetKeyRatchet(std::to_string(uid));
-    if (keyRatchet) {
-        it->second->TransitionToKeyRatchet(std::move(keyRatchet));
-        qCInfo(LogDave) << "Applied key ratchet for SSRC =" << ssrc << "user =" << uid;
-    }
 }
 
 } // namespace Voice

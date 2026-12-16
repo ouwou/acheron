@@ -84,6 +84,28 @@ QString UserManager::getDisplayName(Snowflake userId, Snowflake guildId)
     return nick.isEmpty() ? user->getDisplayName() : nick;
 }
 
+QString UserManager::getPrivateChannelName(const Discord::Channel &channel)
+{
+    if (channel.name.hasValue() && !channel.name->isEmpty())
+        return channel.name.get();
+
+    QStringList names;
+
+    if (channel.recipients.hasValue()) {
+        for (const auto &user : channel.recipients.get()) {
+            QString friendNickname = getNickname(user.id.get(), Snowflake::Invalid);
+            names.append(friendNickname.isEmpty() ? user.getDisplayName() : friendNickname);
+        }
+    } else if (channel.recipientIds.hasValue()) {
+        for (const auto &userId : channel.recipientIds.get()) {
+            if (getUser(userId))
+                names.append(getDisplayName(userId));
+        }
+    }
+
+    return names.isEmpty() ? "Unnamed" : names.join(", ");
+}
+
 QString UserManager::getAuthorDisplayName(const Discord::User &author, Snowflake guildId)
 {
     Snowflake authorId = author.id.get();
