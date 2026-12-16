@@ -1777,20 +1777,20 @@ void MainWindow::setupUi()
             });
 
     connect(chatView, &ChatView::removeEmbedsRequested, this,
-            [this](Snowflake channelId, Snowflake messageId) {
+            [this](Snowflake channelId, Snowflake messageId, qint64 currentFlags) {
                 if (!currentInstance)
                     return;
 
                 if (QApplication::keyboardModifiers() & Qt::ShiftModifier) {
-                    currentInstance->discord()->suppressEmbeds(channelId, messageId);
+                    currentInstance->discord()->suppressEmbeds(channelId, messageId, currentFlags);
                     return;
                 }
 
                 ConfirmPopup dialog(tr("Remove Embeds"),
                                     tr("Are you sure you want to remove all embeds on this message? They'll be removed for everyone."),
                                     tr("Remove All Embeds"), this);
-                if (dialog.exec() == QDialog::Accepted)
-                    currentInstance->discord()->suppressEmbeds(channelId, messageId);
+                if (dialog.exec() == QDialog::Accepted && currentInstance)
+                    currentInstance->discord()->suppressEmbeds(channelId, messageId, currentFlags);
             });
 
     connect(chatView, &ChatView::deleteMessageRequested, this,

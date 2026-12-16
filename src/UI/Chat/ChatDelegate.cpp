@@ -310,7 +310,6 @@ void ChatDelegate::drawEmbedText(QPainter *painter, const ChatLayout::EmbedText 
     painter->restore();
 }
 
-// the x that removes a message's embeds, drawn on each embed while the message is hovered (#164)
 static void paintEmbedRemoveButton(QPainter *painter, const QStyleOptionViewItem &option, const QRect &rect)
 {
     painter->save();

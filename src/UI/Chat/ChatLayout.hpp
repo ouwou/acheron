@@ -316,7 +316,6 @@ bool embedHasVideoArea(const EmbedData &embed);
 bool embedHasPlayableVideo(const EmbedData &embed);
 bool embedIsBareVideo(const EmbedData &embed);
 QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout);
-// the x in an embed's corner that removes the message's embeds (#164)
 QRect embedRemoveRect(const QRect &embedRect);
 
 MessageLayout calculateMessageLayout(const LayoutContext &ctx);

@@ -471,7 +471,7 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
 
     auto *chatModel = qobject_cast<ChatModel *>(model());
     if (chatModel && !hasTextSelection() && overEmbedRemoveButton(resolved, idx, pos)) {
-        emit removeEmbedsRequested(chatModel->getActiveChannelId(), resolved.ctx.messageId);
+        emit removeEmbedsRequested(chatModel->getActiveChannelId(), resolved.ctx.messageId, idx.data(ChatModel::MessageFlagsRole).toLongLong());
         return;
     }
     if (!region || !chatModel) {
@@ -991,7 +991,8 @@ bool ChatView::canDeleteMessage(const QModelIndex &index) const
 
 bool ChatView::canRemoveEmbeds(const QModelIndex &index) const
 {
-    return canShowActionBar(index) && !index.data(ChatModel::IsSystemMessageRole).toBool() && canDeleteMessage(index);
+    const bool ephemeral = index.data(ChatModel::MessageFlagsRole).toLongLong() & static_cast<qint64>(Discord::MessageFlag::EPHEMERAL);
+    return canShowActionBar(index) && !index.data(ChatModel::IsSystemMessageRole).toBool() && !ephemeral && canDeleteMessage(index);
 }
 
 bool ChatView::overEmbedRemoveButton(const ChatLayout::ResolvedLayout &resolved, const QModelIndex &index, const QPoint &pos) const
