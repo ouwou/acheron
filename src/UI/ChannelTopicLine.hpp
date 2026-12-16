@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QTimer>
 #include <QWidget>
 
 #include "Core/Snowflake.hpp"
@@ -30,7 +31,12 @@ protected:
     void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
+    void refreshRelativeTimes();
+
     Core::ImageManager *images;
+    QString topicHtml;
+    Core::Snowflake accountId;
+    QTimer relativeTimeTimer;
     MessageTextDocument *document = nullptr;
 };
 

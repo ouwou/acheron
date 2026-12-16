@@ -7,6 +7,7 @@
 #include <Core/Snowflake.hpp>
 #include <optional>
 
+#include "Core/Markdown/Parser.hpp"
 #include "Core/MessageReactors.hpp"
 #include "Emoji/ExpressionPicker.hpp"
 #include "Input/MessageInput.hpp"
@@ -86,6 +87,8 @@ private slots:
 
 private:
     void switchActiveInstance(Core::ClientInstance *instance);
+    [[nodiscard]] QString renderMarkdown(const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) const;
+    void applyMessageTimeFormat();
     void detachInstance(Core::Snowflake accountId);
     void setupPermanentConnections(Core::ClientInstance *instance);
     void switchToTabEntry(const TabEntry &entry);

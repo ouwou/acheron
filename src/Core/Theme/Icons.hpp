@@ -56,6 +56,7 @@ inline constexpr auto MicOff = "mic-off";
 inline constexpr auto Minimize = "minimize";
 inline constexpr auto Monitor = "monitor";
 inline constexpr auto Music = "music";
+inline constexpr auto Paperclip = "paperclip";
 inline constexpr auto Pause = "pause";
 inline constexpr auto Pencil = "pencil";
 inline constexpr auto Phone = "phone";
