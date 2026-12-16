@@ -344,8 +344,32 @@ void PresenceManager::onSessionsReplace(const QList<Discord::UserSession> &sessi
         }
     }
 
-    if (chosen == nullptr)
-        chosen = &sessions.constFirst();
+    // no overall session (Discord often leaves it out): you're shown as the most present of your
+    // connections, so Online on one computer wins over Idle on another or on the phone
+    if (chosen == nullptr) {
+        const auto rank = [](Discord::StatusType status) {
+            switch (status) {
+            case Discord::StatusType::DND:
+                return 4;
+            case Discord::StatusType::ONLINE:
+                return 3;
+            case Discord::StatusType::IDLE:
+                return 2;
+            case Discord::StatusType::INVISIBLE:
+                return 1;
+            default:
+                return 0;
+            }
+        };
+        const auto activityCount = [](const Discord::UserSession &session) {
+            return session.activities.hasValue() ? session.activities.get().size() : 0;
+        };
+        for (const Discord::UserSession &session : sessions) {
+            if (chosen == nullptr || rank(session.statusType()) > rank(chosen->statusType()) ||
+                (rank(session.statusType()) == rank(chosen->statusType()) && activityCount(session) > activityCount(*chosen)))
+                chosen = &session;
+        }
+    }
 
     selfPresence.status = chosen->statusType();
     if (selfPresence.status == Discord::StatusType::UNKNOWN)
