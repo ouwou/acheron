@@ -79,7 +79,11 @@ void CallVideo::attach(Audio::VoiceConnection *voiceConnection, Snowflake ownUse
     connect(connection, &Audio::VoiceConnection::remoteVideoLayersChanged, this, &CallVideo::onLayersChanged);
     connect(connection, &Audio::VoiceConnection::clientReachedServer, this, &CallVideo::onUserReachedServer);
     connect(connection, &Audio::VoiceConnection::clientDisconnected, this, &CallVideo::onUserLeftServer);
-    connect(connection, &Audio::VoiceConnection::connected, this, &CallVideo::scheduleReplan);
+    // a rejoin after a DAVE failure starts a session that knows nothing of the plan
+    connect(connection, &Audio::VoiceConnection::stateChanged, this, [this](Discord::Voice::VoiceClient::State state) {
+        if (state == Discord::Voice::VoiceClient::State::Connected)
+            scheduleReplan();
+    });
     connection->client()->setVideoFrameHandler([this](Snowflake userId, Discord::Voice::VideoCodec codec, Discord::Voice::EncodedVideoFrame frame) {
         if (const std::shared_ptr<Media::VideoDecoder> decoder = decoderOf(userId))
             decoder->push(codec, std::move(frame));

@@ -23,6 +23,7 @@ struct VoiceSettings
     int vadThreshold = 100;
     bool noiseSuppression = true;
     bool rnnoiseVad = true;
+    bool automaticGainControl = true;
     int opusApplication = OPUS_APPLICATION_VOIP;
     int opusBitrateKbps = 64;
     int opusComplexity = 5;
@@ -33,6 +34,7 @@ struct VoiceSettings
     QString muteHotkey = QStringLiteral("Ctrl+Shift+M");
     QString deafenHotkey = QStringLiteral("Ctrl+Shift+D");
     bool globalHotkeys = true; // also while another program has focus
+    bool joinLeaveSounds = true;
 
     [[nodiscard]] static VoiceSettings load();
     void saveAndApply() const;

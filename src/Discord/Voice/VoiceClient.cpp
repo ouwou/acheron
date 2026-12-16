@@ -89,12 +89,6 @@ VoiceClient::~VoiceClient()
     stop();
 }
 
-void VoiceClient::seedConnectedUsers(const QList<Core::Snowflake> &userIds)
-{
-    for (auto id : userIds)
-        connectedUserIds.insert(std::to_string(id));
-}
-
 void VoiceClient::start()
 {
     if (currentState != State::Disconnected) {
@@ -121,48 +115,26 @@ void VoiceClient::start()
     connect(gateway, &VoiceGateway::resumed, this, &VoiceClient::onGatewayResumed);
     connect(gateway, &VoiceGateway::reconnecting, this, &VoiceClient::reconnecting);
 
-    connect(gateway, &VoiceGateway::binaryPayloadReceived,
-            this, [this](int opcode, const QByteArray &payload) {
-                if (!daveSession)
-                    return;
-                switch (opcode) {
-                case static_cast<int>(VoiceOpCode::DAVE_MLS_EXTERNAL_SENDER_PACKAGE):
-                    daveSession->onExternalSenderPackage(payload);
-                    break;
-                case static_cast<int>(VoiceOpCode::DAVE_MLS_PROPOSALS):
-                    daveSession->onProposals(payload);
-                    break;
-                case static_cast<int>(VoiceOpCode::DAVE_MLS_ANNOUNCE_COMMIT_TRANSITION):
-                    daveSession->onAnnounceCommitTransition(payload);
-                    break;
-                case static_cast<int>(VoiceOpCode::DAVE_MLS_WELCOME):
-                    daveSession->onWelcome(payload);
-                    break;
-                default:
-                    qCDebug(LogVoice) << "Unhandled DAVE binary opcode:" << opcode;
-                    break;
-                }
-            });
+    connect(gateway, &VoiceGateway::binaryPayloadReceived, this, &VoiceClient::onDaveBinaryMessage);
     connect(gateway, &VoiceGateway::daveTransitionPrepare,
             this, [this](int protocolVersion, int transitionId) {
-                if (daveSession)
-                    daveSession->onPrepareTransition(protocolVersion, transitionId);
+                if (daveSession && allowsDaveProtocolVersion(DaveVersionAnnouncement::Transition, protocolVersion))
+                    daveSession->onPrepareTransition(static_cast<DaveSession::TransitionId>(transitionId), static_cast<uint16_t>(protocolVersion));
             });
     connect(gateway, &VoiceGateway::daveTransitionExecute,
             this, [this](int transitionId) {
                 if (daveSession)
-                    daveSession->onExecuteTransition(transitionId);
+                    daveSession->onExecuteTransition(static_cast<DaveSession::TransitionId>(transitionId));
             });
     connect(gateway, &VoiceGateway::daveEpochPrepare,
-            this, [this](int protocolVersion, int epoch) {
-                if (!daveSession && protocolVersion > 0) {
-                    // mid-call upgrade attempt. return cuz onPrepareEpoch also reinits
-                    ensureDaveSession(static_cast<uint16_t>(protocolVersion));
-                    return;
-                }
-                if (daveSession)
-                    daveSession->onPrepareEpoch(protocolVersion, epoch);
+            this, [this](int protocolVersion, quint64 epoch) {
+                if (daveSession && allowsDaveProtocolVersion(DaveVersionAnnouncement::Epoch, protocolVersion))
+                    daveSession->onPrepareEpoch(epoch, static_cast<uint16_t>(protocolVersion));
             });
+    connect(gateway, &VoiceGateway::daveMessageInvalid, this, [this](const QString &what) {
+        qCWarning(LogDave) << "Invalid DAVE message:" << what;
+        rejoinAfterDaveFailure(VoiceCloseCode::DAVE_INVALID_MESSAGE);
+    });
 
     gateway->start();
 }
@@ -190,8 +162,10 @@ void VoiceClient::stop()
     selectedMode.clear();
     sessionKey.clear();
 
-    connectedUserIds.clear();
+    othersOnServer.clear();
     ssrcToUserIdMap.clear();
+    everConnected = false;
+    rejoining = false;
 
     setState(State::Disconnected);
 }
@@ -241,12 +215,71 @@ void VoiceClient::onGatewayDisconnected(VoiceCloseCode code, const QString &reas
     }
 }
 
+// the official client starts over with a fresh identify, on its own backoff
+void VoiceClient::rejoinAfterDaveFailure(VoiceCloseCode code)
+{
+    if (!gateway || std::exchange(rejoining, true))
+        return;
+    gateway->rejoin(code, daveFailureBackoff.fail());
+
+    // the session that failed may be what called us
+    QMetaObject::invokeMethod(this, [this] {
+        if (!rejoining)
+            return;
+        cleanupTransport();
+        othersOnServer.clear();
+        ssrcToUserIdMap.clear();
+        setState(State::Connecting);
+    }, Qt::QueuedConnection);
+}
+
+bool VoiceClient::allowsDaveProtocolVersion(DaveVersionAnnouncement announcement, int protocolVersion)
+{
+    if (protocolVersion != 0 || (announcement == DaveVersionAnnouncement::Init && params.stage))
+        return true;
+    qCWarning(LogDave) << "Refusing DAVE protocol downgrade to version 0, disconnecting";
+    rejoinAfterDaveFailure(VoiceCloseCode::DAVE_DOWNGRADE_REFUSED);
+    return false;
+}
+
+void VoiceClient::onDaveBinaryMessage(int opcode, const QByteArray &payload)
+{
+    if (!daveSession)
+        return;
+    switch (opcode) {
+    case static_cast<int>(VoiceOpCode::DAVE_MLS_EXTERNAL_SENDER_PACKAGE):
+        daveSession->onExternalSenderPackage(payload);
+        break;
+    case static_cast<int>(VoiceOpCode::DAVE_MLS_PROPOSALS):
+        daveSession->onProposals(payload);
+        break;
+    case static_cast<int>(VoiceOpCode::DAVE_MLS_ANNOUNCE_COMMIT_TRANSITION):
+    case static_cast<int>(VoiceOpCode::DAVE_MLS_WELCOME): {
+        if (payload.size() < 2) {
+            qCWarning(LogDave) << "Invalid DAVE message: op" << opcode;
+            rejoinAfterDaveFailure(VoiceCloseCode::DAVE_INVALID_MESSAGE);
+            return;
+        }
+        const auto transitionId = static_cast<DaveSession::TransitionId>((static_cast<uint8_t>(payload[0]) << 8) | static_cast<uint8_t>(payload[1]));
+        if (opcode == static_cast<int>(VoiceOpCode::DAVE_MLS_WELCOME))
+            daveSession->onWelcome(transitionId, payload.mid(2));
+        else
+            daveSession->onAnnounceCommitTransition(transitionId, payload.mid(2));
+        break;
+    }
+    default:
+        qCDebug(LogVoice) << "Unhandled DAVE binary opcode:" << opcode;
+        break;
+    }
+}
+
 void VoiceClient::onGatewayReady(const VoiceReady &data)
 {
     qCInfo(LogVoice) << "Voice Ready: SSRC =" << data.ssrc
                      << "server =" << data.ip << ":" << data.port
                      << "modes =" << data.modes.get();
 
+    rejoining = false;
     localSsrc = data.ssrc;
     if (sentVideo)
         sentVideo->takeStreams(data);
@@ -302,11 +335,11 @@ void VoiceClient::onSessionDescription(const SessionDescription &desc)
     EncryptionMode mode = encryptionModeFromString(selectedMode);
     encryption = std::make_unique<VoiceEncryption>(mode, sessionKey);
 
-    int daveVersion = desc.daveProtocolVersion.hasValue() ? desc.daveProtocolVersion.get() : 0;
+    const int daveVersion = desc.daveProtocolVersion.get();
     qCInfo(LogVoice) << "dave_protocol_version =" << daveVersion;
-
-    if (daveVersion > 0)
-        ensureDaveSession(static_cast<uint16_t>(daveVersion));
+    if (!allowsDaveProtocolVersion(DaveVersionAnnouncement::Init, daveVersion))
+        return;
+    ensureDaveSession(static_cast<uint16_t>(daveVersion));
 
     rtpEpoch = std::chrono::steady_clock::now();
 
@@ -314,7 +347,9 @@ void VoiceClient::onSessionDescription(const SessionDescription &desc)
         sentVideo->setServerCodec(desc.videoCodec.valueOr(QString()));
 
     setState(State::Connected);
-    emit connected();
+    // a rejoin connects again under the same call
+    if (!std::exchange(everConnected, true))
+        emit connected();
 
     if (std::exchange(codecsChangedSinceOffered, false))
         sendOfferedCodecs();
@@ -335,6 +370,9 @@ void VoiceClient::onSessionDescription(const SessionDescription &desc)
 void VoiceClient::sendAudio(const QByteArray &opusData)
 {
     if (!canSendMedia() || !params.sendsAudio)
+        return;
+    // the official encryptor refuses frames until it has a key, nothing goes out in the clear
+    if (daveSession && daveSession->awaitsKeys())
         return;
 
     // snap rtp timestamp back to wall clock after a period of silence
@@ -362,7 +400,7 @@ void VoiceClient::sendAudio(const QByteArray &opusData)
 
     const std::span<const uint8_t> opus(reinterpret_cast<const uint8_t *>(opusData.constData()), static_cast<size_t>(opusData.size()));
 
-    if (isDaveEnabled()) {
+    if (daveSession) {
         const size_t maxSize = daveSession->maxCiphertextSize(discord::dave::MediaType::Audio, opus.size());
         if (static_cast<int>(maxSize) > packet->tailroom() - VoiceEncryption::TRAILER_SIZE)
             return;
@@ -633,17 +671,9 @@ void VoiceClient::receiveAudio(const ParsedRtp &rtp, PacketPool::Handle packet)
     const std::span<const uint8_t> speaker = findRtpExtension(*extensions, SPEAKER_EXTENSION);
     const std::optional<int> speakingFlags = speaker.empty() ? std::nullopt : std::optional<int>(speaker[0] >> 1);
 
-    if (daveSession) {
-        // https://daveprotocol.com/#silence-packets
-        if (!Core::Audio::isOpusSilence(packet->bytes())) {
-            if (daveSession->isDaveEnabled()) {
-                if (!daveDecryptAudio(header.ssrc, packet))
-                    return;
-            } else if (daveSession->awaitsKeys()) {
-                return;
-            }
-        }
-    }
+    // the decryptor passes the SFU's silence and, while allowed, unencrypted frames through
+    if (daveSession && !daveDecryptAudio(header.ssrc, packet))
+        return;
 
     emit audioReceived(header.ssrc, header.sequence, header.timestamp, QByteArray(reinterpret_cast<const char *>(packet->data()), packet->size()), speakingFlags);
 }
@@ -709,43 +739,51 @@ void VoiceClient::requestVerificationCode(Core::Snowflake targetUserId,
                                         });
 }
 
+// as the official client, the server says who joined before anything else about them
+bool VoiceClient::dropsMediaEventFrom(Core::Snowflake userId, const char *event) const
+{
+    if (!userId.isValid() || userId == params.userId || othersOnServer.contains(userId) || params.stage)
+        return false;
+    qCWarning(LogVoice) << "Dropping" << event << "for user" << userId << "before CLIENTS_CONNECT";
+    return true;
+}
+
+void VoiceClient::assignSsrc(quint32 ssrc, Core::Snowflake userId)
+{
+    if (ssrc == 0 || !userId.isValid())
+        return;
+    ssrcToUserIdMap.insert(ssrc, userId);
+    if (daveSession)
+        daveSession->onSsrcAssigned(ssrc);
+}
+
 void VoiceClient::onSpeaking(const SpeakingData &data)
 {
-    if (data.userId.hasValue() && data.userId->isValid()) {
-        std::string uid = std::to_string(data.userId.get());
-        connectedUserIds.insert(uid);
-        if (data.ssrc.get() != 0)
-            ssrcToUserIdMap.insert(data.ssrc, data.userId.get());
-        if (daveSession) {
-            daveSession->addConnectedUser(uid);
-            if (data.ssrc.get() != 0)
-                daveSession->applyKeyRatchetForSsrc(data.ssrc, data.userId.get());
-        }
-    }
+    const Core::Snowflake userId = data.userId.valueOr(Core::Snowflake());
+    if (dropsMediaEventFrom(userId, "SPEAKING"))
+        return;
+    assignSsrc(data.ssrc, userId);
     emit speakingReceived(data);
 }
 
 void VoiceClient::onClientsConnect(const QStringList &userIds)
 {
     for (const auto &id : userIds) {
-        std::string uid = id.toStdString();
-        connectedUserIds.insert(uid);
+        const Core::Snowflake userId(id.toULongLong());
+        if (userId == params.userId)
+            continue;
+        othersOnServer.insert(userId);
         if (daveSession)
-            daveSession->addConnectedUser(uid);
-        emit clientReachedServer(Core::Snowflake(id.toULongLong()));
+            daveSession->addUser(userId);
+        emit clientReachedServer(userId);
     }
 }
 
 void VoiceClient::onVideoState(const RemoteVideoState &remote)
 {
-    if (remote.userId.hasValue() && remote.userId->isValid()) {
-        std::string uid = std::to_string(remote.userId.get());
-        connectedUserIds.insert(uid);
-        if (remote.audioSsrc.get() != 0)
-            ssrcToUserIdMap.insert(remote.audioSsrc, remote.userId.get());
-        if (daveSession)
-            daveSession->addConnectedUser(uid);
-    }
+    if (dropsMediaEventFrom(remote.userId.get(), "VIDEO"))
+        return;
+    assignSsrc(remote.audioSsrc, remote.userId.get());
     if (receivedVideo)
         receivedVideo->onVideoState(remote);
     emit videoStateReceived(remote);
@@ -753,11 +791,10 @@ void VoiceClient::onVideoState(const RemoteVideoState &remote)
 
 void VoiceClient::onClientDisconnect(Core::Snowflake uid)
 {
-    std::string uidStr = std::to_string(uid);
-    connectedUserIds.erase(uidStr);
+    othersOnServer.remove(uid);
 
     if (daveSession)
-        daveSession->removeConnectedUser(uidStr);
+        daveSession->removeUser(uid);
 
     if (receivedVideo)
         receivedVideo->onClientDisconnect(uid);
@@ -841,20 +878,27 @@ void VoiceClient::ensureDaveSession(uint16_t protocolVersion)
     if (sentVideo)
         sentVideo->registerWithDave();
 
-    for (const auto &uid : connectedUserIds)
-        daveSession->addConnectedUser(uid);
+    for (const Core::Snowflake userId : std::as_const(othersOnServer))
+        daveSession->addUser(userId);
 
     // binary
-    connect(daveSession.get(), &DaveSession::sendKeyPackage,
-            gateway, &VoiceGateway::sendBinaryPayload);
-    connect(daveSession.get(), &DaveSession::sendCommitWelcome,
-            gateway, &VoiceGateway::sendBinaryPayload);
+    connect(daveSession.get(), &DaveSession::sendKeyPackage, this, [this](const QByteArray &keyPackage) {
+        gateway->sendBinaryPayload(static_cast<int>(VoiceOpCode::DAVE_MLS_KEY_PACKAGE), keyPackage);
+    });
+    connect(daveSession.get(), &DaveSession::sendCommitWelcome, this, [this](const QByteArray &commitWelcome) {
+        gateway->sendBinaryPayload(static_cast<int>(VoiceOpCode::DAVE_MLS_COMMIT_WELCOME), commitWelcome);
+    });
 
     // json
     connect(daveSession.get(), &DaveSession::sendReadyForTransition,
             gateway, &VoiceGateway::sendDaveReadyForTransition);
     connect(daveSession.get(), &DaveSession::sendInvalidCommitWelcome,
             gateway, &VoiceGateway::sendDaveInvalidCommitWelcome);
+
+    connect(daveSession.get(), &DaveSession::joinedGroup, this, [this] { daveFailureBackoff.succeed(); });
+    connect(daveSession.get(), &DaveSession::repeatedInvalidCommitWelcomes, this, [this] {
+        rejoinAfterDaveFailure(VoiceCloseCode::REPEATED_MLS_INVALID_MESSAGES);
+    });
 
     connect(daveSession.get(), &DaveSession::newKeysNeedKeyframe, this, [this] {
         if (sentVideo)

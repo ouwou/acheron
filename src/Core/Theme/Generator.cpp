@@ -102,6 +102,10 @@ QHash<Token, QColor> generate(const QColor &seed, Scheme scheme, bool dark)
         QColor mentionBg = hsl(accentHue, accSat, 0.58);
         mentionBg.setAlpha(77); // ~30%
         m.insert(Token::MentionBg, mentionBg);
+
+        m.insert(Token::CodeBg, hsl(seedHue, bgSat, 0.10));
+        m.insert(Token::QuoteBar, hsl(seedHue, bgSat, 0.36));
+        m.insert(Token::SpoilerBg, hsl(seedHue, bgSat, 0.42));
     } else {
         m.insert(Token::WindowBg, hsl(seedHue, bgSat, 0.97));
         m.insert(Token::BaseBg, hsl(seedHue, bgSat, 0.99));
@@ -126,6 +130,10 @@ QHash<Token, QColor> generate(const QColor &seed, Scheme scheme, bool dark)
         QColor mentionBg = hsl(accentHue, accSat, 0.55);
         mentionBg.setAlpha(64); // ~25%
         m.insert(Token::MentionBg, mentionBg);
+
+        m.insert(Token::CodeBg, hsl(seedHue, bgSat, 0.94));
+        m.insert(Token::QuoteBar, hsl(seedHue, bgSat, 0.75));
+        m.insert(Token::SpoilerBg, hsl(seedHue, bgSat, 0.57));
     }
 
     // the official mention highlight is the same warning amber on every theme; only its bar darkens on light ones

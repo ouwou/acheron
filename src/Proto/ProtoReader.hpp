@@ -40,6 +40,7 @@ public:
 
     size_t position() const { return pos; }
     size_t remaining() const { return data.size() - pos; }
+    QByteArray bytesSince(size_t start) const { return data.mid(static_cast<int>(start), static_cast<int>(pos - start)); }
 
 private:
     const QByteArray data;

@@ -17,6 +17,8 @@
 namespace Acheron {
 namespace Core {
 
+class OwnStatus;
+
 struct PresenceEntry
 {
     Discord::StatusType status = Discord::StatusType::OFFLINE;
@@ -36,7 +38,7 @@ public:
 
     void loadMergedPresences(const Discord::MergedPresences &merged,
                              const QList<Snowflake> &guildIdsInOrder);
-    void applyProtoStatus(const Proto::PreloadedUserSettings &settings);
+    void applyOwnStatus(const OwnStatus &own);
 
     [[nodiscard]] PresenceBadge badge(Snowflake userId, Snowflake guildId = {}) const;
     [[nodiscard]] QList<Discord::Activity> activities(Snowflake userId, Snowflake guildId = {}) const;

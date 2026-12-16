@@ -4,6 +4,7 @@
 #include <QCache>
 #include <QTextDocument>
 #include "Core/Gifs/FavoriteGifRules.hpp"
+#include "Core/Markdown/Parser.hpp"
 #include "Core/Session.hpp"
 #include "Core/MessageManager.hpp"
 #include "UI/AvatarRequestTracker.hpp"
@@ -78,6 +79,8 @@ enum class EmbedType {
     Video,
 };
 
+inline constexpr int ReplyEmojiPx = 16;
+
 struct ReplyData
 {
     enum class State {
@@ -93,6 +96,7 @@ struct ReplyData
     QColor authorColor;
     Core::Snowflake authorId;
     QString contentSnippet;
+    QString contentHtml;
 };
 
 struct ForwardOriginData
@@ -178,6 +182,8 @@ struct EmbedData
     QString providerUrl;
 
     QList<EmbedFieldData> fields;
+
+    bool obscuredBySpoiler = false;
 };
 
 namespace UI {
@@ -203,6 +209,10 @@ inline size_t qHash(const DocCacheKey &k, size_t seed = 0)
 inline DocCacheKey bodyDocKey(Snowflake msgId)
 {
     return { msgId, 0 };
+}
+inline DocCacheKey replyDocKey(Snowflake msgId)
+{
+    return { msgId, -1 };
 }
 inline DocCacheKey embedTitleDocKey(Snowflake msgId, int embedIdx)
 {
@@ -276,6 +286,10 @@ public:
     using MentionResolver = std::function<bool(const Discord::Message &msg, Snowflake guildId)>;
     void setMentionResolver(MentionResolver resolver);
 
+    void setMarkdownRenderer(Core::Markdown::RenderFn renderer);
+    // whether any of these rows hold one
+    bool refreshRelativeTimes(int firstRow, int lastRow);
+
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     bool setData(const QModelIndex &index, const QVariant &value, int role) override;
@@ -287,6 +301,7 @@ public:
     [[nodiscard]] Snowflake getActiveChannelId() const;
     [[nodiscard]] Snowflake getActiveGuildId() const;
     [[nodiscard]] bool isSpoilerRevealed(Snowflake attachmentId) const;
+    [[nodiscard]] bool isEmbedHidden(Snowflake messageId, int embedIndex, const EmbedData &embed) const { return embed.obscuredBySpoiler && !revealedEmbedSpoilers.contains({ messageId, embedIndex }); }
 
     [[nodiscard]] bool isAtLatest() const { return atLatest; }
 
@@ -294,6 +309,9 @@ public:
 
     QTextDocument *getCachedDocument(const DocCacheKey &key) const;
     void cacheDocument(const DocCacheKey &key, QTextDocument *doc) const;
+
+    [[nodiscard]] QSet<int> revealedTextSpoilers(const DocCacheKey &key) const { return textSpoilersRevealed.value(key); }
+    void revealTextSpoiler(const DocCacheKey &key, int index) { textSpoilersRevealed[key].insert(index); }
     void invalidateDocCache();
     void invalidateDocCacheForMessage(Snowflake messageId);
     void invalidateLayout();
@@ -309,6 +327,7 @@ public slots:
     void handleUploadProgress(const QString &nonce, int fileIndex, qint64 sent, qint64 total);
     void refreshUsersInView(const QList<Snowflake> &userIds);
     void revealSpoiler(Snowflake attachmentId);
+    void revealEmbedSpoiler(Snowflake messageId, int embedIndex);
 
     void triggerResize(int row)
     {
@@ -331,6 +350,8 @@ private:
     QPixmap previewPixmap(Snowflake attachmentId, const QImage &image, const QSize &displaySize) const;
     void prunePreviewCaches(const Discord::Message &msg);
     void refreshRowsShowingSticker(const QUrl &stickerUrl);
+    [[nodiscard]] QString embedTitleHtml(const Discord::Embed &embed, const QString &title) const;
+    [[nodiscard]] QString embedTextHtml(const Discord::Embed &embed, const QString &text, const Core::Markdown::ParseState &surface) const;
 
     Core::ImageManager *imageManager;
     QVector<Discord::Message> messages;
@@ -338,6 +359,8 @@ private:
     mutable QHash<Snowflake, QList<EmbedData>> embedCache;
     mutable QHash<Snowflake, ForwardOriginData> forwardOriginCache;
     mutable QCache<DocCacheKey, QTextDocument> docCache{ 500 };
+    // as the official client, a revealed spoiler stays revealed until the channel is left
+    QHash<DocCacheKey, QSet<int>> textSpoilersRevealed;
     mutable int docCacheWidth = 0;
 
     Snowflake currentChannelId = Snowflake::Invalid;
@@ -351,6 +374,7 @@ private:
     ChannelNameResolver channelNameResolver;
     GuildInfoResolver guildInfoResolver;
     MentionResolver mentionResolver;
+    Core::Markdown::RenderFn markdownRenderer;
 
     mutable AvatarRequestTracker<QPersistentModelIndex> avatarTracker;
     QSet<QString> pendingNonces;
@@ -359,6 +383,7 @@ private:
     mutable QHash<QUrl, QPixmap> localPixmapCache; // file previews
     mutable QHash<Snowflake, QPixmap> previewPixmapCache; // pasted bitmap previews by attachment id
     mutable QSet<Snowflake> revealedSpoilers;
+    QSet<std::pair<Snowflake, int>> revealedEmbedSpoilers;
     QHash<Snowflake, QSize> videoNativeSizes;
 
     struct MediaFlags
