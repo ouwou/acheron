@@ -43,6 +43,7 @@ add_unit_test(Proto src/Proto/FrecencySettings.cpp ${PROTO_SOURCES})
 add_unit_test(Proxy src/Core/ProxyConfig.cpp src/Core/ImageManager.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp src/Discord/Voice/Socks5UdpAssociation.cpp
     LIBS Qt::Gui Qt::Widgets Qt::Network)
 add_unit_test(RateLimiter)
+add_unit_test(SingleInstance src/Core/SingleInstance.cpp src/Core/Logging.cpp LIBS Qt::Network)
 add_unit_test(SendQuality src/Core/Video/SendQuality.cpp src/Core/Video/SendRateController.cpp)
 add_unit_test(Streams src/Core/Streams/StreamManager.cpp src/Core/Streams/StreamPreviews.cpp src/Discord/StreamKey.cpp
     src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp LIBS Qt::Gui Qt::Network)

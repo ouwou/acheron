@@ -3102,7 +3102,7 @@ void MainWindow::applyCloseToTray()
 
     if (!wanted) {
         if (isHidden())
-            showFromTray();
+            bringToFront();
         delete trayIcon;
         trayIcon = nullptr;
         return;
@@ -3111,11 +3111,11 @@ void MainWindow::applyCloseToTray()
     trayIcon = new TrayIcon(this);
     trayIcon->setToolTip(windowTitle());
     connect(this, &QWidget::windowTitleChanged, trayIcon, &TrayIcon::setToolTip);
-    connect(trayIcon, &TrayIcon::showWindowRequested, this, &MainWindow::showFromTray);
+    connect(trayIcon, &TrayIcon::showWindowRequested, this, &MainWindow::bringToFront);
     connect(trayIcon, &TrayIcon::quitRequested, this, &MainWindow::quitFromTray);
 }
 
-void MainWindow::showFromTray()
+void MainWindow::bringToFront()
 {
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
