@@ -112,7 +112,7 @@ struct CustomStatusActivity : Acheron::Core::JsonUtils::JsonObject
 struct UpdatePresence : Acheron::Core::JsonUtils::JsonObject
 {
     Field<QString> status;
-    Field<int> since;
+    Field<qint64> since;
     Field<QList<CustomStatusActivity>> activities;
     Field<bool> afk;
 

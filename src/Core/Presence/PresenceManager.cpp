@@ -176,7 +176,7 @@ void PresenceManager::applyOwnStatus(const OwnStatus &own)
     showCurrentGame = own.settings().showCurrentGame.value_or(true);
 
     if (!sessionsReplaceSeen)
-        selfPresence.status = Discord::parseStatus(own.status());
+        selfPresence.status = Discord::parseStatus(own.presenceStatus());
 
     selfCustomStatus.reset();
     if (const std::optional<Proto::CustomStatus> source = own.customStatus()) {
