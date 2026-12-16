@@ -75,6 +75,7 @@ set(PROJECT_SOURCES
     src/UI/Settings/SettingsWindow.cpp
     src/UI/Settings/GeneralPage.cpp
     src/UI/Settings/AppearancePage.cpp
+    src/UI/Settings/AboutPage.cpp
     src/UI/GuildSettings/AuditLogFormatter.cpp
     src/UI/GuildSettings/GuildAuditLogPage.cpp
     src/UI/GuildSettings/GuildBansPage.cpp
