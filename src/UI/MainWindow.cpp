@@ -3059,7 +3059,7 @@ void MainWindow::openAccountsWindow()
 void MainWindow::openSettingsWindow()
 {
     if (!settingsWindow) {
-        settingsWindow = new SettingsWindow(this);
+        settingsWindow = new SettingsWindow(session, this);
         connect(settingsWindow, &SettingsWindow::channelListModeChanged, this, [this](bool classic) {
             setChannelListMode(classic ? ChannelListMode::Classic : ChannelListMode::Tree);
         });
@@ -3085,6 +3085,8 @@ void MainWindow::openSettingsWindow()
                 &Core::AnimatedImageCache::setAnimationLimitMiB);
     }
 
+    if (currentInstance)
+        settingsWindow->selectAccount(currentInstance->accountId());
     if (!settingsWindow->isVisible())
         WindowPlacement::centerOver(settingsWindow, this);
     settingsWindow->show();

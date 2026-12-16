@@ -314,16 +314,6 @@ struct UserSession : Core::JsonUtils::JsonObject
         get(obj, "active", session.active);
         return session;
     }
-
-    bool isAggregate() const
-    {
-        return sessionId.hasValue() && sessionId.get() == "all";
-    }
-
-    StatusType statusType() const
-    {
-        return parseStatus(status.hasValue() ? status.get() : QString());
-    }
 };
 
 struct Member : Core::JsonUtils::JsonObject
@@ -1187,6 +1177,11 @@ struct Attachment : Core::JsonUtils::JsonObject
         if (!contentType.hasValue())
             return false;
         return contentType->startsWith("image/");
+    }
+
+    bool hasPictureSize() const
+    {
+        return width.hasValue() && *width > 0 && height.hasValue() && *height > 0;
     }
 
     bool isSpoiler() const
