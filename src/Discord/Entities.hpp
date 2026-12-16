@@ -1179,6 +1179,11 @@ struct Attachment : Core::JsonUtils::JsonObject
         return contentType->startsWith("image/");
     }
 
+    bool hasPictureSize() const
+    {
+        return width.hasValue() && *width > 0 && height.hasValue() && *height > 0;
+    }
+
     bool isSpoiler() const
     {
         return flags.hasValue() && flags->testFlag(AttachmentFlag::IS_SPOILER);
