@@ -26,6 +26,7 @@ constexpr int MaxFetchAttempts = 2;
 constexpr int RetryBrokenTransferAfterMs = 500;
 constexpr int HttpRequestTimeout = 408;
 constexpr int HttpTooManyRequests = 429;
+constexpr int HttpUnsupportedMediaType = 415;
 
 bool isErrorAnswer(int httpStatus)
 {
@@ -262,6 +263,8 @@ void ImageManager::giveUpOn(const ImageRequestKey &key, int httpStatus)
     pendingPins.remove(key);
     requests.remove(key);
     downloadOnlyRequests.remove(key);
+    if (httpStatus == HttpUnsupportedMediaType && isDiscordProxyUrl(key.url))
+        noPreview.insert(key.url);
     if (refusesForGood(httpStatus))
         refusedByServer.insert(key);
     else

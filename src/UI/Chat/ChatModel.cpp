@@ -124,6 +124,8 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
     connect(imageManager, &Core::ImageManager::imageUnavailable, this, [this](const QUrl &url) {
         if (Discord::Cdn::isStickerUrl(url))
             refreshRowsShowingSticker(url);
+        else if (this->imageManager->hasNoPreview(url))
+            refreshRowsShowingAttachment(url); // now a file instead of a picture
     });
 
     connect(imageManager, &Core::ImageManager::imageFetched, this,
@@ -254,6 +256,23 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
                     }
                 }
             });
+}
+
+void ChatModel::refreshRowsShowingAttachment(const QUrl &proxyUrl)
+{
+    for (int row = 0; row < messages.size(); ++row) {
+        const auto &attachments = messages[row].contentMessage().attachments;
+        if (!attachments.hasValue())
+            continue;
+        const bool shown = std::any_of(attachments->cbegin(), attachments->cend(), [&proxyUrl](const Discord::Attachment &att) {
+            return att.proxyUrl.hasValue() && QUrl(*att.proxyUrl) == proxyUrl;
+        });
+        if (shown) {
+            invalidateDocCacheForMessage(messages[row].id);
+            const QModelIndex idx = index(row, 0);
+            emit dataChanged(idx, idx, { AttachmentsRole, CachedSizeRole });
+        }
+    }
 }
 
 void ChatModel::refreshRowsShowingSticker(const QUrl &stickerUrl)
@@ -533,7 +552,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
             data.proxyUrl = QUrl(*att.proxyUrl);
             data.originalUrl = QUrl(*att.url);
             const MediaFlags media = mediaFlagsFor(att, visible);
-            data.isImage = media.isImage;
+            // an image Discord won't make a preview of shows as a file, like in the official client
+            data.isImage = media.isImage && !imageManager->hasNoPreview(data.proxyUrl);
             data.contentType = media.contentType;
             data.isVideo = media.isVideo;
             data.isVoiceMessage = media.isVoiceMessage;

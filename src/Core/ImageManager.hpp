@@ -64,6 +64,9 @@ public:
 
     [[nodiscard]] bool isCached(const QUrl &url, const QSize &size);
     [[nodiscard]] bool isUnavailable(const ImageRequestKey &key) const;
+    // Discord's media proxy won't make a preview of this image (it answers 415 Unsupported Media Type,
+    // e.g. for a photo of over 100 megapixels), so it's shown as a file, like the official client does
+    [[nodiscard]] bool hasNoPreview(const QUrl &url) const { return noPreview.contains(url); }
     [[nodiscard]] bool willNeverLoad(const ImageRequestKey &key) const;
     [[nodiscard]] QString rawDownloadPath(const QUrl &url, const QSize &size) const;
     void assign(QLabel *label, const QUrl &url, const QSize &size, Snowflake accountId);
@@ -110,6 +113,7 @@ private:
     QHash<ImageRequestKey, qint64> failedAtMs;
     QSet<ImageRequestKey> undecodable;
     QSet<ImageRequestKey> refusedByServer;
+    QSet<QUrl> noPreview;
     QHash<QSize, QPixmap> placeholders;
     QHash<ImageRequestKey, PinGroup> pendingPins;
     QCache<ImageRequestKey, QPixmap> cache;
