@@ -314,16 +314,6 @@ struct UserSession : Core::JsonUtils::JsonObject
         get(obj, "active", session.active);
         return session;
     }
-
-    bool isAggregate() const
-    {
-        return sessionId.hasValue() && sessionId.get() == "all";
-    }
-
-    StatusType statusType() const
-    {
-        return parseStatus(status.hasValue() ? status.get() : QString());
-    }
 };
 
 struct Member : Core::JsonUtils::JsonObject

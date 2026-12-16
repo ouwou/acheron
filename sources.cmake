@@ -31,6 +31,7 @@ set(PROJECT_SOURCES
     src/Core/RelationshipManager.cpp
     src/Core/Presence/PresenceManager.cpp
     src/Core/Presence/OwnStatus.cpp
+    src/Core/Presence/IdleMonitor.cpp
     src/Core/Presence/ActivityFormat.cpp
     src/Core/MurmurHash3.cpp
     src/Core/EmojiSegmenter.cpp
@@ -74,6 +75,7 @@ set(PROJECT_SOURCES
     src/UI/Accounts/AccountsWindow.cpp
     src/UI/Settings/SettingsWindow.cpp
     src/UI/Settings/GeneralPage.cpp
+    src/UI/Settings/StatusPage.cpp
     src/UI/Settings/AppearancePage.cpp
     src/UI/GuildSettings/AuditLogFormatter.cpp
     src/UI/GuildSettings/GuildAuditLogPage.cpp
