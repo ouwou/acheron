@@ -58,6 +58,7 @@ set(PROJECT_SOURCES
     src/Core/Media/ClipPlayer.cpp
     src/Core/Media/CurlAvio.cpp
     src/UI/MainWindow.cpp
+    src/UI/UpdateChecker.cpp
     src/UI/BrowserCaptchaResolver.cpp
     src/UI/TypingIndicator.cpp
     src/UI/SlowModeIndicator.cpp
