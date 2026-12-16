@@ -106,5 +106,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestPresenceManager)
+QTEST_GUILESS_MAIN(TestPresenceManager)
 #include "tst_PresenceManager.moc"
