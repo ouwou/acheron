@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QApplication>
 
+#include "WindowPlacement.hpp"
 #include "Core/ImageManager.hpp"
 
 namespace Acheron {
@@ -49,9 +50,16 @@ void ImageViewer::showImage(const QUrl &proxyUrl, const QPixmap &preview)
 void ImageViewer::updateGeometryToParent()
 {
     if (trackedWindow)
-        setGeometry(trackedWindow->geometry());
+        WindowPlacement::cover(this, trackedWindow);
     else
         showFullScreen();
+}
+
+void ImageViewer::showEvent(QShowEvent *event)
+{
+    if (trackedWindow)
+        WindowPlacement::cover(this, trackedWindow);
+    QWidget::showEvent(event);
 }
 
 void ImageViewer::fetchFullImage(const QUrl &proxyUrl)

@@ -50,6 +50,7 @@ public:
     [[nodiscard]] QString getNickname(Snowflake userId, Snowflake guildId);
     [[nodiscard]] QString getDisplayName(Snowflake userId, Snowflake guildId = Snowflake::Invalid);
     [[nodiscard]] QString getAuthorDisplayName(const Discord::User &author, Snowflake guildId);
+    [[nodiscard]] QString getPrivateChannelName(const Discord::Channel &channel);
     [[nodiscard]] QUrl getAvatarUrl(const Discord::User &user, Snowflake guildId, int size);
 
     void saveUser(const Discord::User &user);

@@ -1,6 +1,5 @@
 #include "ForumPostDelegate.hpp"
 
-#include <QAbstractTextDocumentLayout>
 #include <QDateTime>
 #include <QPainter>
 #include <QPainterPath>
@@ -10,6 +9,7 @@
 #include "Core/TimeUtils.hpp"
 #include "ForumPostModel.hpp"
 #include "UI/Chat/ChatLayout.hpp"
+#include "UI/Chat/MarkdownDecorations.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -213,11 +213,8 @@ void ForumPostDelegate::paint(QPainter *p, const QStyleOptionViewItem &option,
     QTextDocument *doc = model ? model->previewDocument(threadId, option.font) : nullptr;
     if (doc && px < right) {
         p->save();
-        p->translate(px, y);
-        p->setClipRect(0, 0, right - px, lineH);
-        QAbstractTextDocumentLayout::PaintContext ctx;
-        ctx.palette.setColor(QPalette::Text, content);
-        doc->documentLayout()->draw(p, ctx);
+        p->translate(px, previewBaseline - MarkdownDecorations::firstBaseline(*doc));
+        MarkdownDecorations::paintElidedLine(p, *doc, right - px, content);
         p->restore();
     }
 

@@ -37,28 +37,6 @@ static bool isChannelPrivate(const Discord::Channel &channel, Core::Snowflake gu
     return false;
 }
 
-static QString getDMDisplayName(const Discord::Channel &channel, Core::UserManager *users)
-{
-    if (channel.name.hasValue() && !channel.name->isEmpty())
-        return channel.name.get();
-
-    QStringList names;
-
-    if (channel.recipients.hasValue()) {
-        for (const auto &user : channel.recipients.get()) {
-            QString friendNickname = users->getNickname(user.id.get(), Core::Snowflake::Invalid);
-            names.append(friendNickname.isEmpty() ? user.getDisplayName() : friendNickname);
-        }
-    } else if (channel.recipientIds.hasValue()) {
-        for (const auto &userId : channel.recipientIds.get()) {
-            if (users->getUser(userId))
-                names.append(users->getDisplayName(userId));
-        }
-    }
-
-    return names.isEmpty() ? "Unnamed" : names.join(", ");
-}
-
 static std::optional<ChannelNode::Type> nodeTypeForChannel(Discord::ChannelType type)
 {
     switch (type) {
@@ -454,7 +432,7 @@ void ChannelTreeModel::populateFromReady(const Discord::Ready &ready)
             auto dmNode = std::make_unique<ChannelNode>();
             dmNode->id = channel.id;
             dmNode->type = ChannelNode::Type::DMChannel;
-            dmNode->name = getDMDisplayName(channel, instance->users());
+            dmNode->name = instance->users()->getPrivateChannelName(channel);
             dmNode->lastMessageId = channel.lastMessageId.hasValue()
                                             ? channel.lastMessageId.get()
                                             : channel.id.get();
@@ -1268,7 +1246,7 @@ void ChannelTreeModel::addChannel(const Discord::ChannelCreate &event, Snowflake
         auto dmNode = std::make_unique<ChannelNode>();
         dmNode->id = channel.id;
         dmNode->type = ChannelNode::Type::DMChannel;
-        dmNode->name = getDMDisplayName(channel, instance->users());
+        dmNode->name = instance->users()->getPrivateChannelName(channel);
         dmNode->lastMessageId = channel.lastMessageId.hasValue()
                                         ? channel.lastMessageId.get()
                                         : channel.id.get();

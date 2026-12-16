@@ -43,12 +43,14 @@ public:
                             UserManager *userManager, QObject *parent = nullptr);
     ~MessageManager() override;
 
-    void setChannelResolver(std::function<QString(Snowflake)> resolver);
     void setChannelLinkResolver(Markdown::ChannelLinkResolverFn resolver);
     void setRoleResolver(Markdown::RoleResolverFn resolver);
     void setEmojiManager(EmojiManager *manager);
 
-    [[nodiscard]] QString channelTopicHtml(const QString &topic, Snowflake channelId) const;
+    void setMessageTimeFormat(const MessageTimeFormat &format);
+
+    [[nodiscard]] QString markdownHtml(const QString &text, const Markdown::ParseState &surface, Markdown::HtmlLayout layout = Markdown::HtmlLayout::Blocks) const;
+    [[nodiscard]] QString channelTopicHtml(const QString &topic, Snowflake channelId, Markdown::HtmlLayout layout = Markdown::HtmlLayout::Blocks) const;
     [[nodiscard]] QString profileBioHtml(const QString &bio) const;
     void prepareForDisplay(Discord::Message &msg) { parseMessageContent(msg); } // for messages fetched outside a channel view
 
@@ -133,6 +135,7 @@ private:
     void onReactionChangeFailed(ReactionOp op, const ReactionChange &change, ReactionAttempt attempt, const Discord::Client::ReactionResult &result);
     void cacheGatewayMembers(const Discord::Message &msg);
     void parseMessageContent(Discord::Message &msg);
+    void cacheReplyPreview(Discord::Message &replied) const;
     void cacheParsedContent(Discord::Message &msg, const QString &content, Snowflake channelId) const;
 
     Storage::MessageRepository repo;

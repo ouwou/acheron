@@ -112,11 +112,15 @@ UnicodeEmojiIndex::UnicodeEmojiIndex()
         emojis.append(emoji);
     }
 
+    static const QRegularExpression variedCharacter(QStringLiteral(R"(\A(.)\x{FE0F}(\x{20E3}?)\z)"));
     for (int i = 0; i < emojis.size(); i++) {
         const UnicodeEmoji &emoji = emojis.at(i);
         for (const QString &name : emoji.names)
             nameToIndex.insert(name, i);
         surrogateToIndex.insert(emoji.surrogates, i);
+        // the official table knows these without their variation selector too
+        if (const QRegularExpressionMatch match = variedCharacter.match(emoji.surrogates); match.hasMatch())
+            surrogateToIndex.insert(match.captured(1) + match.captured(2), i);
         if (!emoji.isDiversityChild) {
             topLevelEmojis.append(&emoji);
             if (topLevelByCategory.isEmpty() || topLevelByCategory.last().id != emoji.category)

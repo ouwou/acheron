@@ -2,15 +2,15 @@
 
 #include <QPixmap>
 #include <QTextDocument>
-#include <QTextOption>
 
 #include "Core/ForumManager.hpp"
 #include "Core/ImageManager.hpp"
-#include "Core/Markdown/Parser.hpp"
+#include "Core/Markdown/Surfaces.hpp"
 #include "Core/Theme/Manager.hpp"
 #include "Discord/CdnUrls.hpp"
 #include "Discord/Entities.hpp"
 #include "UI/Chat/ChatLayout.hpp"
+#include "UI/Chat/MessageTextDocument.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -18,6 +18,8 @@ namespace UI {
 ForumPostModel::ForumPostModel(Core::ImageManager *imageManager, QObject *parent)
     : QAbstractListModel(parent), imageManager(imageManager)
 {
+    connect(&relativeTimeTimer, &QTimer::timeout, this, &ForumPostModel::refreshRelativeTimes);
+
     if (imageManager)
         connect(imageManager, &Core::ImageManager::imageFetched, this,
                 [this](const QUrl &url, const QSize &size, const QPixmap &) {
@@ -33,6 +35,11 @@ ForumPostModel::ForumPostModel(Core::ImageManager *imageManager, QObject *parent
                     } else if (size == QSize(kTagEmojiPx, kTagEmojiPx) && isTagEmojiUrl(url)) {
                         if (!rows.isEmpty())
                             emit dataChanged(index(0), index(rows.size() - 1), { TagsRole });
+                    } else if (Discord::Cdn::isEmojiUrl(url)) {
+                        const QString source = url.toString(QUrl::RemoveQuery);
+                        for (int row = 0; row < rows.size(); row++)
+                            if (previewContentCache.value(rows[row]).contains(source))
+                                emit dataChanged(index(row), index(row));
                     }
                 });
 
@@ -328,20 +335,37 @@ QString ForumPostModel::previewHtml(Snowflake threadId) const
     QString contentHtml;
     const Discord::Message *msg = starterOf(threadId);
     const Discord::Message *visible = msg ? &msg->contentMessage() : nullptr;
-    if (visible && visible->content.hasValue() && !visible->content.get().isEmpty()) {
-        QString content = visible->content.get();
-        content.replace('\n', ' ');
-
-        static Core::Markdown::Parser parser;
-        Core::Markdown::ParseState state;
-        state.isInline = true;
-        state.excludedRules.insert("link");
-        state.excludedRules.insert("url");
-        state.excludedRules.insert("autolink");
-        contentHtml = parser.toHtml(parser.parse(content, state));
-    }
+    // the official client always shows headings and lists in a post's first message
+    if (visible && markdownRenderer)
+        contentHtml = markdownRenderer(visible->content.valueOr(QString()), Core::Markdown::Surfaces::replyPreview({ .channelId = threadId, .fromWebhook = visible->webhookId.hasValue(), .headingsAndLists = true }), Core::Markdown::HtmlLayout::OneLine);
     previewContentCache.insert(threadId, contentHtml);
+    if (Core::Markdown::holdsRelativeTimes(contentHtml) && !relativeTimeTimer.isActive())
+        relativeTimeTimer.start(1000);
     return contentHtml;
+}
+
+void ForumPostModel::refreshRelativeTimes()
+{
+    bool found = false;
+    for (auto it = previewContentCache.begin(); it != previewContentCache.end(); ++it) {
+        if (!Core::Markdown::holdsRelativeTimes(it.value()))
+            continue;
+        found = true;
+        const QString current = Core::Markdown::withCurrentRelativeTimes(it.value());
+        if (current == it.value())
+            continue;
+        it.value() = current;
+        previewDocCache.remove(it.key());
+        if (const int row = int(rows.indexOf(it.key())); row >= 0)
+            emit dataChanged(index(row), index(row));
+    }
+    if (!found)
+        relativeTimeTimer.stop();
+}
+
+void ForumPostModel::setMarkdownRenderer(Core::Markdown::RenderFn renderer)
+{
+    markdownRenderer = std::move(renderer);
 }
 
 QColor ForumPostModel::authorColor(Snowflake threadId) const
@@ -356,22 +380,16 @@ QColor ForumPostModel::authorColor(Snowflake threadId) const
 
 QTextDocument *ForumPostModel::previewDocument(Snowflake threadId, const QFont &font) const
 {
-    QTextDocument *doc = previewDocCache.object(threadId);
-    if (doc && doc->defaultFont() == font)
-        return doc;
+    QTextDocument *cached = previewDocCache.object(threadId);
+    if (cached && cached->defaultFont() == font)
+        return cached;
 
     const QString html = previewHtml(threadId);
     if (html.isEmpty())
         return nullptr;
 
-    doc = new QTextDocument;
-    doc->setDefaultFont(font);
-    doc->setDefaultStyleSheet(ChatLayout::richTextStyleSheet());
-    doc->setDocumentMargin(0);
-    QTextOption noWrap;
-    noWrap.setWrapMode(QTextOption::NoWrap);
-    doc->setDefaultTextOption(noWrap);
-    doc->setHtml(html);
+    auto *doc = new MessageTextDocument(imageManager, accountId);
+    doc->setMessageHtml(html, font, ChatLayout::Unwrapped);
     previewDocCache.insert(threadId, doc);
     return doc;
 }

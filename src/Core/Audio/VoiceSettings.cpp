@@ -15,12 +15,14 @@ const char *const OUTPUT_VOLUME_KEY = "voice/output_volume";
 const char *const VAD_THRESHOLD_KEY = "voice/vad_threshold";
 const char *const NOISE_SUPPRESSION_KEY = "voice/noise_suppression";
 const char *const RNNOISE_VAD_KEY = "voice/rnnoise_vad";
+const char *const AUTOMATIC_GAIN_CONTROL_KEY = "voice/automatic_gain_control";
 const char *const OPUS_APPLICATION_KEY = "voice/codec/application";
 const char *const OPUS_BITRATE_KEY = "voice/codec/bitrate";
 const char *const OPUS_COMPLEXITY_KEY = "voice/codec/complexity";
 const char *const OPUS_SIGNAL_TYPE_KEY = "voice/codec/signal_type";
 const char *const OPUS_FEC_KEY = "voice/codec/fec";
 const char *const OPUS_PACKET_LOSS_KEY = "voice/codec/packet_loss";
+const char *const JOIN_LEAVE_SOUNDS_KEY = "voice/join_leave_sounds";
 const char *const USER_VOLUMES_GROUP = "voice/user_volumes";
 const char *const USER_MUTES_GROUP = "voice/user_mutes";
 
@@ -51,12 +53,14 @@ VoiceSettings VoiceSettings::load()
     settings.vadThreshold = stored.value(VAD_THRESHOLD_KEY, defaults.vadThreshold).toInt();
     settings.noiseSuppression = stored.value(NOISE_SUPPRESSION_KEY, defaults.noiseSuppression).toBool();
     settings.rnnoiseVad = stored.value(RNNOISE_VAD_KEY, defaults.rnnoiseVad).toBool();
+    settings.automaticGainControl = stored.value(AUTOMATIC_GAIN_CONTROL_KEY, defaults.automaticGainControl).toBool();
     settings.opusApplication = stored.value(OPUS_APPLICATION_KEY, defaults.opusApplication).toInt();
     settings.opusBitrateKbps = stored.value(OPUS_BITRATE_KEY, defaults.opusBitrateKbps).toInt();
     settings.opusComplexity = stored.value(OPUS_COMPLEXITY_KEY, defaults.opusComplexity).toInt();
     settings.opusSignalType = stored.value(OPUS_SIGNAL_TYPE_KEY, defaults.opusSignalType).toInt();
     settings.opusFec = stored.value(OPUS_FEC_KEY, defaults.opusFec).toBool();
     settings.opusPacketLossPercent = stored.value(OPUS_PACKET_LOSS_KEY, defaults.opusPacketLossPercent).toInt();
+    settings.joinLeaveSounds = stored.value(JOIN_LEAVE_SOUNDS_KEY, defaults.joinLeaveSounds).toBool();
     return settings;
 }
 
@@ -70,12 +74,14 @@ void VoiceSettings::saveAndApply() const
     stored.setValue(VAD_THRESHOLD_KEY, vadThreshold);
     stored.setValue(NOISE_SUPPRESSION_KEY, noiseSuppression);
     stored.setValue(RNNOISE_VAD_KEY, rnnoiseVad);
+    stored.setValue(AUTOMATIC_GAIN_CONTROL_KEY, automaticGainControl);
     stored.setValue(OPUS_APPLICATION_KEY, opusApplication);
     stored.setValue(OPUS_BITRATE_KEY, opusBitrateKbps);
     stored.setValue(OPUS_COMPLEXITY_KEY, opusComplexity);
     stored.setValue(OPUS_SIGNAL_TYPE_KEY, opusSignalType);
     stored.setValue(OPUS_FEC_KEY, opusFec);
     stored.setValue(OPUS_PACKET_LOSS_KEY, opusPacketLossPercent);
+    stored.setValue(JOIN_LEAVE_SOUNDS_KEY, joinLeaveSounds);
     VoiceSettingsNotifier *notifier = VoiceSettingsNotifier::instance();
     emit notifier->changed();
 }

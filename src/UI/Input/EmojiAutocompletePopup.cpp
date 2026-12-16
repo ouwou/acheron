@@ -105,13 +105,15 @@ void EmojiAutocompleteDelegate::paint(QPainter *painter, const QStyleOptionViewI
             const QPixmap pixmap =
                     imageManager->get(match.imageUrl, QSize(kEmojiPx, kEmojiPx), accountId);
             if (!pixmap.isNull()) {
+                painter->save();
                 if (!match.mentionText.isEmpty()) {
+                    painter->setRenderHint(QPainter::Antialiasing);
                     QPainterPath clip;
                     clip.addEllipse(QRectF(emojiRect));
-                    painter->setClipPath(clip);
+                    painter->setClipPath(clip, Qt::IntersectClip);
                 }
                 painter->drawPixmap(emojiRect, pixmap);
-                painter->setClipping(false);
+                painter->restore();
             }
         }
     } else if (!match.iconName.isEmpty()) {
