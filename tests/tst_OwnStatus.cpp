@@ -3,6 +3,8 @@
 #include "Discord/Outbound.hpp"
 
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -191,38 +193,6 @@ private slots:
         QCOMPARE(presences.first(), QByteArray(R"({"status":"invisible","since":0,"activities":[],"afk":false})"));
     }
 
-    void awayWhileOnlineShowsIdle()
-    {
-        OwnStatus own(outlet());
-        own.handleReady(withCustom(Proto::CustomStatus()));
-        own.setAway(1000);
-        QCOMPARE(presences.last(), QByteArray(R"({"status":"idle","since":1000,"activities":[],"afk":true})"));
-        own.setAway(0);
-        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
-    }
-
-    void awayKeepsAChosenStatus()
-    {
-        OwnStatus own(outlet());
-        own.handleReady(withCustom(Proto::CustomStatus(), "dnd"));
-        own.setAway(1000);
-        QCOMPARE(presences.last(), QByteArray(R"({"status":"dnd","since":1000,"activities":[],"afk":true})"));
-    }
-
-    void anotherSessionInUseKeepsOnline()
-    {
-        OwnStatus own(outlet());
-        own.handleReady(withCustom(Proto::CustomStatus()));
-        own.setAway(1000);
-        QVERIFY(presences.last().startsWith(R"({"status":"idle")"));
-
-        own.setOtherSessionInUse(true);
-        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":1000,"activities":[],"afk":true})"));
-
-        own.setOtherSessionInUse(false);
-        QVERIFY(presences.last().startsWith(R"({"status":"idle")"));
-    }
-
     void followsOtherDevicesAndSkipsRepeats()
     {
         OwnStatus own(outlet());
@@ -336,6 +306,164 @@ private slots:
             own.setStatus(status);
         QCOMPARE(presences.size(), 5);
         QCOMPARE(saves.size(), 1);
+    }
+
+    void afkTimeoutFromVoiceSettings()
+    {
+        QCOMPARE(*settingsFrom(QByteArray::fromHex("2a05320308ac02")).voiceAndVideo->afkTimeoutSeconds, uint32_t(300));
+        QCOMPARE(*settingsFrom(QByteArray::fromHex("2a023200")).voiceAndVideo->afkTimeoutSeconds, uint32_t(0));
+        QVERIFY(!settingsFrom(QByteArray::fromHex("2a00")).voiceAndVideo->afkTimeoutSeconds);
+    }
+
+    void awayIsAfkFirstThenIdle()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}));
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
+
+        own.setInputIdle(61 * 1000);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":true})"));
+        QCOMPARE(own.presenceStatus(), QString("online"));
+
+        const qint64 lastInput = QDateTime::currentMSecsSinceEpoch() - 11 * 60 * 1000;
+        own.setInputIdle(11 * 60 * 1000);
+        QCOMPARE(own.presenceStatus(), QString("idle"));
+        const QJsonObject idle = QJsonDocument::fromJson(presences.last()).object();
+        QCOMPARE(idle["status"].toString(), QString("idle"));
+        QVERIFY(qAbs(qint64(idle["since"].toDouble()) - lastInput) < 1000);
+        QCOMPARE(idle["afk"].toBool(), true);
+
+        const int sent = presences.size();
+        own.setInputIdle(12 * 60 * 1000);
+        QCOMPARE(presences.size(), sent);
+
+        own.setInputIdle(0);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
+    }
+
+    void idleOnlyReplacesOnline()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}, "dnd"));
+        own.setInputIdle(11 * 60 * 1000);
+        const QJsonObject away = QJsonDocument::fromJson(presences.last()).object();
+        QCOMPARE(away["status"].toString(), QString("dnd"));
+        QVERIFY(away["since"].toDouble() > 0);
+        QCOMPARE(away["afk"].toBool(), true);
+        QCOMPARE(own.presenceStatus(), QString("dnd"));
+    }
+
+    void speakingCountsAsActivity()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}));
+        own.setInputIdle(11 * 60 * 1000);
+        QCOMPARE(own.presenceStatus(), QString("idle"));
+        own.noteActivity();
+        QCOMPARE(own.presenceStatus(), QString("online"));
+        own.setInputIdle(11 * 60 * 1000);
+        QCOMPARE(own.presenceStatus(), QString("online"));
+    }
+
+    void afkTimeoutZeroIsAlwaysAfk()
+    {
+        OwnStatus own(outlet());
+        Proto::PreloadedUserSettings settings = withCustom({});
+        settings.voiceAndVideo = Proto::VoiceAndVideoSettings();
+        settings.voiceAndVideo->afkTimeoutSeconds = 0;
+        own.handleReady(settings);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":true})"));
+
+        settings.voiceAndVideo->afkTimeoutSeconds = 30 * 60;
+        own.handleSettingsChanged(settings);
+        own.setInputIdle(9 * 60 * 1000);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
+        own.setInputIdle(int(10.5 * 60 * 1000));
+        QCOMPARE(QJsonDocument::fromJson(presences.last()).object()["afk"].toBool(), true);
+    }
+
+    void idleCanBeTurnedOffOrLonger()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}));
+        own.setIdleTimeout(std::nullopt);
+        own.setInputIdle(60 * 60 * 1000);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":true})"));
+
+        own.setIdleTimeout(30 * 60 * 1000);
+        own.setInputIdle(20 * 60 * 1000);
+        QCOMPARE(own.presenceStatus(), QString("online"));
+        own.setInputIdle(31 * 60 * 1000);
+        QCOMPARE(own.presenceStatus(), QString("idle"));
+    }
+
+    void pushDelaySavesTheWholeVoiceField()
+    {
+        // always_preview_video on, afk timeout 300
+        const QByteArray voice = QByteArray::fromHex("2a092a020801320308ac02");
+        OwnStatus own(outlet());
+        own.handleReady(settingsFrom(voice));
+        QCOMPARE(own.pushDelaySeconds(), uint32_t(300));
+
+        own.setPushDelay(120);
+        QCOMPARE(own.pushDelaySeconds(), uint32_t(120));
+        QCOMPARE(saves.size(), 1);
+        QCOMPARE(saves.first().first.toHex(), QByteArray("2a082a02080132020878"));
+        saves.takeFirst().second(ok());
+        QCOMPARE(own.pushDelaySeconds(), uint32_t(120));
+    }
+
+    void pushDelayRollsBackWhenTheSaveFails()
+    {
+        OwnStatus own(outlet());
+        QSignalSpy failed(&own, &OwnStatus::pushDelaySaveFailed);
+        own.handleReady(withCustom({}));
+        QCOMPARE(own.pushDelaySeconds(), uint32_t(60));
+
+        own.setPushDelay(0);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":true})"));
+        Discord::SettingsPatchResult result;
+        result.error = "nope";
+        saves.takeFirst().second(result);
+        QCOMPARE(own.pushDelaySeconds(), uint32_t(60));
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
+        QCOMPARE(failed.size(), 1);
+    }
+
+    void lockIsIdleAndAfkAtOnce()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}));
+        own.setSystemState(true, false);
+        const QJsonObject locked = QJsonDocument::fromJson(presences.last()).object();
+        QCOMPARE(locked["status"].toString(), QString("idle"));
+        QVERIFY(locked["since"].toDouble() > 0);
+        QCOMPARE(locked["afk"].toBool(), true);
+    }
+
+    void afterUnlockOnlyNewInputEndsAfk()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}));
+        own.setSystemState(true, false);
+        own.setSystemState(false, false);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":true})"));
+
+        own.setInputIdle(30 * 1000);
+        QCOMPARE(QJsonDocument::fromJson(presences.last()).object()["afk"].toBool(), true);
+        const qint64 unlockedAt = QDateTime::currentMSecsSinceEpoch();
+        QTRY_VERIFY(QDateTime::currentMSecsSinceEpoch() > unlockedAt);
+        own.setInputIdle(0);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":false})"));
+    }
+
+    void sleepWithIdleOffIsOnlyAfk()
+    {
+        OwnStatus own(outlet());
+        own.handleReady(withCustom({}));
+        own.setIdleTimeout(std::nullopt);
+        own.setSystemState(false, true);
+        QCOMPARE(presences.last(), QByteArray(R"({"status":"online","since":0,"activities":[],"afk":true})"));
     }
 };
 

@@ -1507,11 +1507,6 @@ void Client::sendVoiceStateUpdate(Snowflake guildId, Snowflake channelId, bool s
     gateway->sendVoiceStateUpdate(guildId, channelId, selfMute, selfDeaf, selfVideo);
 }
 
-QString Client::gatewaySessionId() const
-{
-    return gateway->currentSessionId();
-}
-
 void Client::sendPresenceUpdate(const UpdatePresence &presence)
 {
     gateway->sendPresenceUpdate(presence);

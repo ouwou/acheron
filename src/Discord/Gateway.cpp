@@ -843,12 +843,6 @@ void Gateway::sendPresenceUpdate(const UpdatePresence &presence)
     sendPayload(msg.toJson());
 }
 
-QString Gateway::currentSessionId()
-{
-    std::lock_guard<std::mutex> lock(sessionMutex);
-    return sessionId;
-}
-
 void Gateway::sendCallConnect(Core::Snowflake channelId)
 {
     ConnectCall msg;

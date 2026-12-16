@@ -3,7 +3,9 @@
 #include <QObject>
 #include <QMap>
 #include <QSet>
+#include <QTimer>
 #include <memory>
+#include <optional>
 
 #include "ClientInstance.hpp"
 #include "Storage/AccountRepository.hpp"
@@ -13,6 +15,8 @@
 
 namespace Acheron {
 namespace Core {
+
+class IdleMonitor;
 
 class Session : public QObject
 {
@@ -38,6 +42,14 @@ public:
     [[nodiscard]] AnimatedImageCache *getAnimatedImageCache() { return animatedImageCache; }
     [[nodiscard]] bool hasActiveConnection() const;
 
+    static constexpr auto AutoIdleKey = "presence/auto_idle";
+    static constexpr auto AutoIdleMinutesKey = "presence/auto_idle_minutes";
+    static constexpr int DefaultIdleMinutes = 10;
+    static constexpr int MaxIdleMinutes = 720;
+    [[nodiscard]] static std::optional<qint64> idleTimeoutMs();
+    // reads the idle settings again too
+    void pollIdle();
+
     void setCaptchaResolver(Discord::CaptchaResolver *resolver) { captchaResolver = resolver; }
     [[nodiscard]] Discord::CaptchaResolver *getCaptchaResolver() const { return captchaResolver; }
 
@@ -51,12 +63,16 @@ signals:
 private:
     void startInstance(const AccountInfo &acc);
 
+    static constexpr int IdlePollMs = 10 * 1000;
+
     ImageManager *imageManager;
     AnimatedImageCache *animatedImageCache;
     Storage::AccountRepository repo;
     QMap<Snowflake, ClientInstance *> clients;
     QSet<Snowflake> connectingAccounts;
     Discord::CaptchaResolver *captchaResolver = nullptr;
+    IdleMonitor *idleMonitor;
+    QTimer idlePollTimer;
 };
 
 } // namespace Core

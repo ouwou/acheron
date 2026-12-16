@@ -28,6 +28,7 @@ add_unit_test(EmojiGrid
     LIBS Qt::Gui Qt::Widgets Qt::Network Qt::Svg)
 add_unit_test(FavoriteGifs src/Core/Gifs/FavoriteGifRules.cpp src/UI/Gifs/GifMasonryLayout.cpp src/Discord/CdnUrls.cpp src/Core/Snowflake.cpp)
 add_unit_test(Frecency src/Core/Emoji/FrecencyTracker.cpp)
+add_unit_test(IdleMonitor src/Core/Presence/IdleMonitor.cpp LIBS ${IDLE_MONITOR_LIBS})
 add_unit_test(Markdown src/Core/Markdown/Parser.cpp src/Core/Markdown/LinkTarget.cpp src/Core/Markdown/Surfaces.cpp src/Core/Emoji/UnicodeEmojiIndex.cpp src/Core/MessageTimeFormat.cpp src/Proto/UserSettings.cpp
     src/Core/EmojiSegmenter.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp ${PROTO_SOURCES} resources.qrc INCLUDES vendor/emoji-segmenter)
 add_unit_test(MentionSearch src/Core/MentionSearch.cpp resources.qrc)

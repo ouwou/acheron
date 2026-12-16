@@ -120,6 +120,10 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(voiceManager, &Audio::VoiceManager::voiceConnected, this, &ClientInstance::onVoiceConnected);
     connect(voiceManager, &Audio::VoiceManager::voiceDisconnected, this, &ClientInstance::onVoiceDisconnected);
     connect(voiceManager, &Audio::VoiceManager::selfAudioToggled, this, &ClientInstance::onSelfAudioToggled);
+    connect(voiceManager, &Audio::VoiceManager::speakingChanged, this, [this](bool speaking) {
+        if (speaking)
+            ownStatusManager->noteActivity();
+    });
     voiceManager->setChannelKindLookup([this](Snowflake channelId) {
         Audio::VoiceChannelKind kind;
         const std::optional<Discord::Channel> channel = getChannel(channelId);
@@ -317,15 +321,6 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(client, &Discord::Client::presenceUpdated, presenceManager, &PresenceManager::onPresenceUpdate);
     connect(client, &Discord::Client::presencesReplaced, presenceManager, &PresenceManager::onPresencesReplace);
     connect(client, &Discord::Client::sessionsReplaced, presenceManager, &PresenceManager::onSessionsReplace);
-    connect(client, &Discord::Client::sessionsReplaced, ownStatusManager, [this](const QList<Discord::UserSession> &sessions) {
-        // in use: active and not Idle, leaving out the combined one and this connection's own
-        const QString own = client->gatewaySessionId();
-        const bool inUse = std::any_of(sessions.begin(), sessions.end(), [&own](const Discord::UserSession &session) {
-            return !session.isAggregate() && !(session.sessionId.hasValue() && session.sessionId.get() == own) &&
-                   session.active.hasValue() && session.active.get() && session.statusType() != Discord::StatusType::IDLE;
-        });
-        ownStatusManager->setOtherSessionInUse(inUse);
-    });
     connect(client, &Discord::Client::guildCreated, presenceManager, &PresenceManager::onGuildCreated);
     connect(client, &Discord::Client::guildMembersChunk, presenceManager, &PresenceManager::onGuildMembersChunk);
 

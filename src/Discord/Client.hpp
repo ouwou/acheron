@@ -235,7 +235,6 @@ public:
     // partialProto holds whole top-level fields, anything missing inside one is reset
     void patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback);
     void sendPresenceUpdate(const UpdatePresence &presence);
-    [[nodiscard]] QString gatewaySessionId() const;
     [[nodiscard]] const User &getMe() const;
     [[nodiscard]] bool isPremium() const;
 
