@@ -14,6 +14,15 @@ namespace {
 
 constexpr int DisplayTextProperty = QTextFormat::UserProperty;
 
+// qt merges identical mentions that touch into one fragment
+int mentionRepeats(const QString &fragmentText, const QString &displayText)
+{
+    if (displayText.isEmpty() || fragmentText.size() % displayText.size() != 0)
+        return 0;
+    const int repeats = int(fragmentText.size() / displayText.size());
+    return fragmentText == displayText.repeated(repeats) ? repeats : 0;
+}
+
 QString plainFragmentText(QString text)
 {
     text.replace(QChar::Nbsp, QLatin1Char(' '));
@@ -84,8 +93,9 @@ QString toMessageText(const QTextDocument *document)
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const QTextFragment fragment = it.fragment();
             const QTextCharFormat format = fragment.charFormat();
-            if (format.isAnchor() && fragment.text() == format.stringProperty(DisplayTextProperty))
-                text += format.anchorHref();
+            const int repeats = format.isAnchor() ? mentionRepeats(fragment.text(), format.stringProperty(DisplayTextProperty)) : 0;
+            if (repeats > 0)
+                text += format.anchorHref().repeated(repeats);
             else
                 text += plainFragmentText(fragment.text());
         }

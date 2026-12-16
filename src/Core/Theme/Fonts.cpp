@@ -7,13 +7,22 @@ namespace Acheron {
 namespace Core {
 namespace Theme {
 
+static QFont defaultCodeFont()
+{
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+#ifdef Q_OS_WIN
+    // qt says Courier New, the official client shows Consolas
+    font.setFamily(QStringLiteral("Consolas"));
+#endif
+    return font;
+}
+
 const std::vector<FontDescriptor> &fontRegistry()
 {
     static const std::vector<FontDescriptor> reg = {
         { FontRole::Ui, "font.ui", "Interface", QApplication::font() },
         { FontRole::Message, "font.message", "Messages", QApplication::font() },
-        { FontRole::Code, "font.code", "Code",
-          QFontDatabase::systemFont(QFontDatabase::FixedFont) },
+        { FontRole::Code, "font.code", "Code", defaultCodeFont() },
     };
     return reg;
 }

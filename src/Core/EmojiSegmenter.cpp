@@ -206,28 +206,6 @@ void forEachSegment(const QString &text, Visit visit)
 
 } // namespace
 
-int countUnicodeEmojisSegmented(const QString &text)
-{
-    int emojiCount = 0;
-    bool onlyEmojiAndWhitespace = true;
-
-    forEachSegment(text, [&](const Segment &segment) {
-        if (segment.isEmoji) {
-            emojiCount++;
-            return true;
-        }
-        for (int i = segment.start; i < segment.start + segment.length; ++i) {
-            if (!text.at(i).isSpace()) {
-                onlyEmojiAndWhitespace = false;
-                return false;
-            }
-        }
-        return true;
-    });
-
-    return onlyEmojiAndWhitespace ? emojiCount : -1;
-}
-
 QStringList extractEmojiSequences(const QString &text)
 {
     QStringList sequences;

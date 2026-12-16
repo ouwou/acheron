@@ -63,12 +63,6 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
     userManager = new UserManager(info.id, this);
     messageManager = new MessageManager(info.id, client, userManager, this);
-    messageManager->setChannelResolver([this](Snowflake channelId) -> QString {
-        auto ch = channelRepo.getChannel(channelId);
-        if (ch && ch->name.hasValue())
-            return ch->name.get();
-        return QString::number(channelId);
-    });
     messageManager->setChannelLinkResolver([this](const Markdown::ChannelLinkRef &ref) {
         return channelLinkParts(ref);
     });
@@ -99,6 +93,11 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     presenceManager = new PresenceManager(this);
     emojiManager = new EmojiManager(client, this, this);
     favoriteGifManager = new FavoriteGifs(client, this);
+    ownStatusManager = new OwnStatus(
+            { [this](const Discord::UpdatePresence &presence) { client->sendPresenceUpdate(presence); },
+              [this](const QByteArray &patch, Discord::SettingsPatchCallback done) { client->patchSettings(patch, std::move(done)); },
+              [this](Snowflake emojiId) { return customStatusEmoji(emojiId); } },
+            this);
     messageManager->setEmojiManager(emojiManager);
 
     callStore = new CallStore(this);
@@ -121,6 +120,18 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(voiceManager, &Audio::VoiceManager::voiceConnected, this, &ClientInstance::onVoiceConnected);
     connect(voiceManager, &Audio::VoiceManager::voiceDisconnected, this, &ClientInstance::onVoiceDisconnected);
     connect(voiceManager, &Audio::VoiceManager::selfAudioToggled, this, &ClientInstance::onSelfAudioToggled);
+    voiceManager->setChannelKindLookup([this](Snowflake channelId) {
+        Audio::VoiceChannelKind kind;
+        const std::optional<Discord::Channel> channel = getChannel(channelId);
+        if (!channel)
+            return kind;
+        kind.stage = channel->type.get() == Discord::ChannelType::GUILD_STAGE_VOICE;
+        if (channel->guildId.hasValue()) {
+            const std::optional<Discord::Guild> guild = getGuild(channel->guildId.get());
+            kind.afk = guild && guild->afkChannelId.hasValue() && guild->afkChannelId.get() == channelId;
+        }
+        return kind;
+    });
 #endif
 #ifdef ACHERON_HAVE_VIDEO
     streamWatch = new StreamWatcher(client, streamManager, voiceManager, this);
@@ -135,6 +146,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
     connect(client, &Discord::Client::ready, this, [this](const Discord::Ready &ready) {
         gatewaySessionId = ready.sessionId;
+        applyMessageTimeFormat();
 #ifndef ACHERON_NO_VOICE
         voiceManager->setGatewaySessionId(gatewaySessionId);
 #endif
@@ -200,7 +212,6 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
         presenceManager->setSelfUserId(ready.user->id.get());
         presenceManager->reset();
-        presenceManager->applyProtoStatus(client->getSettings());
         if (ready.mergedPresences.hasValue())
             presenceManager->loadMergedPresences(ready.mergedPresences.get(), guildIds);
 
@@ -227,6 +238,8 @@ ClientInstance::ClientInstance(const AccountInfo &info,
             }
         }
         emit messageRequestsChanged();
+
+        ownStatusManager->handleReady(client->getSettings());
 
         emit detailsUpdated(account);
         emit this->ready(ready);
@@ -259,15 +272,17 @@ ClientInstance::ClientInstance(const AccountInfo &info,
                 }
 
 #ifndef ACHERON_NO_VOICE
+                QList<Discord::VoiceState> voiceStates;
                 for (const auto &guild : data.guilds.get()) {
                     if (!guild.voiceStates.hasValue())
                         continue;
                     for (auto vs : guild.voiceStates.get()) {
                         if (!vs.guildId.hasValue())
                             vs.guildId = guild.id.get();
-                        voiceManager->handleVoiceStateUpdate(vs);
+                        voiceStates.append(vs);
                     }
                 }
+                voiceManager->handleVoiceStates(voiceStates);
 #endif
             });
 
@@ -296,7 +311,13 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(client, &Discord::Client::frecencySettingsReceived, emojiManager, &EmojiManager::onFrecencySettingsReceived);
     connect(client, &Discord::Client::userSettingsProtoUpdated, favoriteGifManager, &FavoriteGifs::onUserSettingsProtoUpdated);
     connect(client, &Discord::Client::frecencySettingsReceived, favoriteGifManager, &FavoriteGifs::onFrecencySettingsReceived);
-    connect(client, &Discord::Client::settingsChanged, this, [this]() { presenceManager->applyProtoStatus(client->getSettings()); });
+
+    connect(client, &Discord::Client::settingsChanged, this, &ClientInstance::applyMessageTimeFormat);
+    connect(client, &Discord::Client::settingsChanged, this, [this]() { ownStatusManager->handleSettingsChanged(client->getSettings()); });
+    connect(client, &Discord::Client::resumed, ownStatusManager, &OwnStatus::handleResumed);
+    connect(client, &Discord::Client::reconnecting, ownStatusManager, &OwnStatus::handleReconnecting);
+    connect(client, &Discord::Client::guildEmojisUpdated, ownStatusManager, &OwnStatus::updatePresence);
+    connect(ownStatusManager, &OwnStatus::changed, this, [this]() { presenceManager->applyOwnStatus(*ownStatusManager); });
 
     connect(client, &Discord::Client::presenceUpdated, presenceManager, &PresenceManager::onPresenceUpdate);
     connect(client, &Discord::Client::presencesReplaced, presenceManager, &PresenceManager::onPresencesReplace);
@@ -305,6 +326,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(client, &Discord::Client::guildMembersChunk, presenceManager, &PresenceManager::onGuildMembersChunk);
 
     connect(client, &Discord::Client::guildCreated, this, &ClientInstance::onGuildCreated);
+    connect(client, &Discord::Client::guildCreated, ownStatusManager, &OwnStatus::updatePresence);
     connect(client, &Discord::Client::guildUpdated, this, &ClientInstance::onGuildUpdated);
     connect(client, &Discord::Client::guildDeleted, this, &ClientInstance::onGuildDeleted);
     connect(client, &Discord::Client::channelCreated, this, &ClientInstance::onChannelCreated);
@@ -1296,45 +1318,49 @@ static Markdown::ChannelLinkPart channelLinkPart(const Discord::Channel &channel
 QList<Markdown::ChannelLinkPart> ClientInstance::channelLinkParts(const Markdown::ChannelLinkRef &ref)
 {
     using Part = Markdown::ChannelLinkPart;
+    using Discord::ChannelType;
 
-    auto source = channelRepo.getChannel(ref.sourceChannelId);
-    Snowflake sourceGuildId = source && source->guildId.hasValue() ? source->guildId.get() : Snowflake::Invalid;
-    bool hasMessage = ref.messageId.isValid();
+    const auto source = getChannel(ref.sourceChannelId);
+    const Snowflake sourceGuildId = source ? source->guildId.valueOr(Snowflake::Invalid) : Snowflake::Invalid;
+    const bool hasMessage = ref.messageId.isValid();
 
-    auto channel = channelRepo.getChannel(ref.channelId);
+    auto channel = getChannel(ref.channelId);
+    if (!channel && ref.parentId.isValid())
+        channel = getChannel(ref.parentId);
     if (!channel) {
-        QList<Part> parts;
-        if (ref.guildId.isValid()) {
-            auto guild = guildRepo.getGuild(ref.guildId);
-            if (!guild)
-                return {};
-            if (ref.guildId != sourceGuildId)
-                parts.append({ {}, guild->name.get() });
-        }
-        parts.append({ "hash", QObject::tr("unknown"), true });
-        return parts;
+        const Part unknown{ "hash", tr("unknown"), true };
+        const auto guild = ref.guildId.isValid() && ref.guildId != sourceGuildId ? guildRepo.getGuild(ref.guildId) : std::nullopt;
+        if (guild)
+            return { { {}, guild->name.get() }, unknown };
+        return { unknown };
     }
 
-    if (!channel->guildId.hasValue())
-        return {};
-    auto guild = guildRepo.getGuild(channel->guildId.get());
+    const bool isPrivate = channel->type == ChannelType::DM || channel->type == ChannelType::GROUP_DM;
+    if (isPrivate)
+        return { { "hash", userManager->getPrivateChannelName(*channel) }, { "message", {} } };
+
+    const Snowflake guildId = channel->guildId.valueOr(Snowflake::Invalid);
+    const auto guild = guildId.isValid() ? guildRepo.getGuild(guildId) : std::nullopt;
     if (!guild)
         return {};
 
-    if (!permissionManager->hasChannelPermission(accountId(), ref.channelId, Discord::Permission::VIEW_CHANNEL))
-        return { { "locked", QObject::tr("No Access") } };
+    if (!permissionManager->hasChannelPermission(accountId(), channel->id, Discord::Permission::VIEW_CHANNEL))
+        return { { "locked", tr("No Access") } };
 
-    bool isForumPost = channel->isThread() && channel->parentId.hasValue() && isForumParent(channel->parentId.get());
+    if (channel->type == ChannelType::GUILD_CATEGORY)
+        return { Part{ .text = QLatin1Char('#') + channel->name.valueOr(QString()), .plain = true } };
+
+    const bool isForumPost = channel->isThread() && channel->parentId.hasValue() && isForumParent(channel->parentId.get());
 
     Part channelPart = channelLinkPart(*channel);
     if (isForumPost)
         channelPart.icon = "post";
-    Part messagePart{ isForumPost ? "post" : "message", {} };
-    Part guildPart{ {}, guild->name.get() };
+    const Part messagePart{ isForumPost ? "post" : "message", {} };
+    const Part guildPart{ {}, guild->name.get() };
 
-    bool sameGuild = channel->guildId.get() == sourceGuildId;
+    const bool sameGuild = guildId == sourceGuildId;
     if (sameGuild && hasMessage) {
-        auto forum = isForumPost ? channelRepo.getChannel(channel->parentId.get()) : std::nullopt;
+        const auto forum = isForumPost ? getChannel(channel->parentId.get()) : std::nullopt;
         if (forum)
             return { channelLinkPart(*forum), channelPart };
         return { channelPart, messagePart };
@@ -1344,6 +1370,11 @@ QList<Markdown::ChannelLinkPart> ClientInstance::channelLinkParts(const Markdown
     if (hasMessage)
         return { guildPart, isForumPost ? channelPart : messagePart };
     return { guildPart, channelPart };
+}
+
+void ClientInstance::applyMessageTimeFormat()
+{
+    messageManager->setMessageTimeFormat(MessageTimeFormat::forAccount(client->getSettings()));
 }
 
 void ClientInstance::onMessagesReceived(const MessageRequestResult &result)
@@ -1650,6 +1681,24 @@ RelationshipManager *ClientInstance::relationships() const
 PresenceManager *ClientInstance::presences() const
 {
     return presenceManager;
+}
+
+OwnStatus *ClientInstance::ownStatus() const
+{
+    return ownStatusManager;
+}
+
+std::optional<Discord::CustomStatusEmoji> ClientInstance::customStatusEmoji(Snowflake emojiId) const
+{
+    const std::optional<Discord::Emoji> found = emojiManager->usableCustomEmoji(emojiId);
+    if (!found)
+        return std::nullopt;
+
+    Discord::CustomStatusEmoji emoji;
+    emoji.id = emojiId;
+    emoji.name = found->name.get();
+    emoji.animated = found->animated.valueOr(false);
+    return emoji;
 }
 
 MemberListManager *ClientInstance::memberList() const
