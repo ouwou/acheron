@@ -1316,6 +1316,7 @@ struct Message : Core::JsonUtils::JsonObject
     Field<QList<Reaction>, true> reactions;
     Field<QList<StickerItem>, true> stickerItems;
     Field<bool, true> pinned;
+    Field<Core::Snowflake, true> webhookId;
 
     Field<MessageReference, true> messageReference;
 
@@ -1335,6 +1336,8 @@ struct Message : Core::JsonUtils::JsonObject
     // cached data
     QString parsedContentCached;
     bool contentIsSingleLink = false;
+    bool contentSpoilersALink = false;
+    QString replyPreviewCached;
     QString embedsJson;
     QString reactionsJson;
     QString stickersJson;
@@ -1347,6 +1350,14 @@ struct Message : Core::JsonUtils::JsonObject
     QSet<QString> presentKeys;
 
     [[nodiscard]] bool isPinned() const { return pinned.hasValue() && pinned.get(); }
+
+    // as the official client, a message last sent or edited before headings and lists came out shows them as text
+    [[nodiscard]] bool showsHeadingsAndLists() const
+    {
+        static const QDateTime introduced = Core::Snowflake(1088216706570268682ULL).toDateTime();
+        const QDateTime shown = editedTimestamp.hasValue() && editedTimestamp->isValid() ? editedTimestamp.get() : timestamp.get();
+        return !shown.isValid() || shown >= introduced;
+    }
 
     [[nodiscard]] bool isForwarded() const
     {
@@ -1404,6 +1415,7 @@ struct Message : Core::JsonUtils::JsonObject
         get(obj, "reactions", message.reactions);
         get(obj, "sticker_items", message.stickerItems);
         get(obj, "pinned", message.pinned);
+        get(obj, "webhook_id", message.webhookId);
         get(obj, "message_reference", message.messageReference);
         get(obj, "guild_id", message.guildId);
         get(obj, "channel_type", message.channelType);

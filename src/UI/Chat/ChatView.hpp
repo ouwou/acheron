@@ -8,10 +8,12 @@
 
 #include "ChatLayout.hpp"
 #include "ChatModel.hpp"
+#include "MarkdownDecorations.hpp"
 #include "MessageActionBar.hpp"
 #include "Core/Emoji/EmojiManager.hpp"
 #include "Core/Gifs/FavoriteGifs.hpp"
 #include "Core/MessageReactors.hpp"
+#include "Core/MessageTimeFormat.hpp"
 #include "Core/Snowflake.hpp"
 #include "Discord/Client.hpp"
 #include "UI/Input/MentionText.hpp"
@@ -98,8 +100,14 @@ public:
     int hoveredRowAtPaint() const { return hoveredRow; }
     int hoveredCharIndexAtPaint() const { return hoveredChar; }
     bool replyBarHoveredAtPaint() const { return hoveredReplyBar; }
+    MarkdownDecorations::Hovered hoveredTextAtPaint(const DocCacheKey &document) const { return hoveredText && hoveredText->first == document ? hoveredText->second : MarkdownDecorations::Hovered(); }
     int hoveredMessageRowAtPaint() const { return hoveredMessage.isValid() ? hoveredMessage.row() : -1; }
     int editingRow() const { return currentEditingIndex.isValid() ? currentEditingIndex.row() : -1; }
+
+    void setShowAllTimestamps(bool show);
+    [[nodiscard]] bool showsAllTimestamps() const { return showAllTimestamps; }
+    void setMessageTimeFormat(const Core::MessageTimeFormat &format);
+    [[nodiscard]] const Core::MessageTimeFormat &messageTimeFormat() const { return timeFormat; }
 
     // loads around the last read message and scrolls to the first unread, without the jump flash
     void jumpToUnread(Core::Snowflake lastReadId);
@@ -189,6 +197,7 @@ public slots:
     void refreshReactionTooltip(Core::Snowflake messageId);
 
 private slots:
+    void refreshRelativeTimes();
     void onScrollBarValueChanged(int value);
     void onModelReset();
     void onAtLatestChanged(bool atLatest);
@@ -260,6 +269,10 @@ private:
     JumpToPresentBar *jumpToPresentBar = nullptr;
     MessageActionBar *actionBar = nullptr;
     QPersistentModelIndex hoveredMessage;
+    bool showAllTimestamps = false;
+    Core::MessageTimeFormat timeFormat;
+    QTimer relativeTimeTimer;
+    QDeadlineTimer nextRelativeTimeRefresh;
     std::optional<QPoint> hoverHeldAt;
     Core::Snowflake actionBarMessageId = Core::Snowflake::Invalid;
     Core::Snowflake pendingJumpMessageId = Core::Snowflake::Invalid;
@@ -273,6 +286,7 @@ private:
     int hoveredRow;
     int hoveredChar;
     bool hoveredReplyBar = false;
+    std::optional<std::pair<DocCacheKey, MarkdownDecorations::Hovered>> hoveredText;
 
     ChatCursor selectionAnchor;
     ChatCursor selectionHead;

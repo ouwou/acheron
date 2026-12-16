@@ -243,6 +243,8 @@ inline UpdateVoiceState voiceStateUpdate(Core::Snowflake guildId, Core::Snowflak
     return update;
 }
 
+using PresenceUpdate = Outbound<OpCode::PRESENCE_UPDATE, UpdatePresence>;
+
 struct ConnectCallData : Core::JsonUtils::JsonObject
 {
     Field<Core::Snowflake> channelId;
