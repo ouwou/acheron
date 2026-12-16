@@ -2,8 +2,12 @@
 
 #include <QDebug>
 #include <QPointer>
+#include <QSettings>
+
+#include <algorithm>
 
 #include "Discord/CurlUtils.hpp"
+#include "Presence/IdleMonitor.hpp"
 #include "ImageManager.hpp"
 #include "Logging.hpp"
 #include "TokenStore.hpp"
@@ -18,6 +22,37 @@ Session::Session(QObject *parent) : QObject(parent)
 
     for (const auto &acc : repo.getAllAccounts())
         imageManager->setAccountProxy(acc.id, acc.proxy);
+
+    idleMonitor = new IdleMonitor(this);
+    connect(idleMonitor, &IdleMonitor::appInput, this, [this]() {
+        for (ClientInstance *instance : std::as_const(clients))
+            instance->ownStatus()->noteActivity();
+    });
+    connect(idleMonitor, &IdleMonitor::systemStateChanged, this, [this](bool screenLocked, bool asleep) {
+        for (ClientInstance *instance : std::as_const(clients))
+            instance->ownStatus()->setSystemState(screenLocked, asleep);
+    });
+    connect(&idlePollTimer, &QTimer::timeout, this, &Session::pollIdle);
+    idlePollTimer.start(IdlePollMs);
+}
+
+std::optional<qint64> Session::idleTimeoutMs()
+{
+    QSettings settings;
+    if (!settings.value(AutoIdleKey, true).toBool())
+        return std::nullopt;
+    return qint64(std::clamp(settings.value(AutoIdleMinutesKey, DefaultIdleMinutes).toInt(), 1, MaxIdleMinutes)) * 60 * 1000;
+}
+
+void Session::pollIdle()
+{
+    const std::optional<qint64> timeoutMs = idleTimeoutMs();
+    idleMonitor->query([this, timeoutMs](qint64 idleMs) {
+        for (ClientInstance *instance : std::as_const(clients)) {
+            instance->ownStatus()->setIdleTimeout(timeoutMs);
+            instance->ownStatus()->setInputIdle(idleMs);
+        }
+    });
 }
 
 Session::~Session()
@@ -108,6 +143,8 @@ void Session::startInstance(const AccountInfo &acc)
             [this](const Discord::Ready &ready) { emit this->ready(ready); });
 
     clients.insert(accountId, instance);
+    pollIdle();
+    instance->ownStatus()->setSystemState(idleMonitor->isScreenLocked(), idleMonitor->isAsleep());
 
     instance->start();
 }

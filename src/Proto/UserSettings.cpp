@@ -343,6 +343,42 @@ QByteArray StatusSettings::toSettingsPatch() const
     return writer.bytes();
 }
 
+VoiceAndVideoSettings VoiceAndVideoSettings::fromProto(ProtoReader &reader)
+{
+    VoiceAndVideoSettings settings;
+    Tag tag;
+
+    for (size_t fieldStart = reader.position(); reader.readTag(tag); fieldStart = reader.position()) {
+        // optional google.protobuf.UInt32Value afk_timeout
+        if (tag.fieldNumber == 6 && tag.wireType == WireType::LENGTH_DELIMITED) {
+            QByteArray nested;
+            if (reader.readLengthDelimited(nested)) {
+                ProtoReader nestedReader(nested);
+                settings.afkTimeoutSeconds = static_cast<uint32_t>(readUInt64Value(nestedReader).value_or(0));
+            }
+        } else if (reader.skipField(tag.wireType)) {
+            settings.unknownFields.append(reader.bytesSince(fieldStart));
+        }
+    }
+
+    return settings;
+}
+
+QByteArray VoiceAndVideoSettings::toProto() const
+{
+    ProtoWriter writer;
+    if (afkTimeoutSeconds)
+        writer.writeBytes(6, varintValue(*afkTimeoutSeconds));
+    return unknownFields + writer.bytes();
+}
+
+QByteArray VoiceAndVideoSettings::toSettingsPatch() const
+{
+    ProtoWriter writer;
+    writer.writeBytes(5, toProto());
+    return writer.bytes();
+}
+
 LocalizationSettings LocalizationSettings::fromProto(ProtoReader &reader)
 {
     LocalizationSettings settings;
@@ -404,6 +440,19 @@ PreloadedUserSettings PreloadedUserSettings::fromProto(ProtoReader &reader)
 
     while (reader.readTag(tag)) {
         switch (tag.fieldNumber) {
+        // optional VoiceAndVideoSettings voice_and_video
+        case 5: {
+            if (tag.wireType == WireType::LENGTH_DELIMITED) {
+                QByteArray nested;
+                if (reader.readLengthDelimited(nested)) {
+                    ProtoReader nestedReader(nested);
+                    settings.voiceAndVideo = VoiceAndVideoSettings::fromProto(nestedReader);
+                }
+            } else {
+                reader.skipField(tag.wireType);
+            }
+            break;
+        }
         // optional StatusSettings status
         case 11: {
             if (tag.wireType == WireType::LENGTH_DELIMITED) {
@@ -481,6 +530,8 @@ void PreloadedUserSettings::mergeFrom(const PreloadedUserSettings &other)
         appearance = other.appearance;
     if (other.status.has_value())
         status = other.status;
+    if (other.voiceAndVideo.has_value())
+        voiceAndVideo = other.voiceAndVideo;
 }
 
 } // namespace Proto

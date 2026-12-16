@@ -34,6 +34,7 @@ public:
     explicit PresenceManager(QObject *parent = nullptr);
 
     void setSelfUserId(Snowflake userId);
+    void setSelfSessionId(const QString &sessionId);
     void reset();
 
     void loadMergedPresences(const Discord::MergedPresences &merged,
@@ -71,9 +72,9 @@ private:
     QHash<Snowflake, QHash<Snowflake, PresenceEntry>> presences;
 
     Snowflake selfUserId;
+    QString selfSessionId;
     PresenceEntry selfPresence;
     std::optional<Discord::Activity> selfCustomStatus;
-    bool sessionsReplaceSeen = false;
     bool showCurrentGame = true;
 
     QSet<Snowflake> dirtyUsers;

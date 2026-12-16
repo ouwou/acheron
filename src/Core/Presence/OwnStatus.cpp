@@ -14,6 +14,9 @@ namespace {
 
 constexpr int MaxRetryMs = 30 * 1000;
 constexpr uint64_t MaxExpiryWaitMs = 24 * 60 * 60 * 1000;
+// the official client's idle timeout, which also caps the push delay
+constexpr qint64 OfficialIdleTimeoutMs = 10 * 60 * 1000;
+constexpr uint32_t DefaultPushDelaySeconds = 60;
 
 uint64_t nowMs()
 {
@@ -27,7 +30,8 @@ bool hasExpired(uint64_t expiresAtMs)
 
 } // namespace
 
-OwnStatus::OwnStatus(Outlet outlet, QObject *parent) : QObject(parent), outlet(std::move(outlet))
+OwnStatus::OwnStatus(Outlet outlet, QObject *parent)
+    : QObject(parent), outlet(std::move(outlet)), lastActivityMs(QDateTime::currentMSecsSinceEpoch()), idleTimeoutMs(OfficialIdleTimeoutMs)
 {
     for (QTimer *timer : { &retryTimer, &expiryTimer, &presenceTimer })
         timer->setSingleShot(true);
@@ -41,6 +45,12 @@ QString OwnStatus::status() const
     const QString chosen = settings().status.value_or(QString());
     const bool known = chosen == "idle" || chosen == "dnd" || chosen == "invisible";
     return known && !hasExpired(settings().statusExpiresAtMs) ? chosen : QStringLiteral("online");
+}
+
+QString OwnStatus::presenceStatus() const
+{
+    const QString chosen = status();
+    return chosen == "online" && idleSinceMs ? QStringLiteral("idle") : chosen;
 }
 
 std::optional<Proto::CustomStatus> OwnStatus::customStatus() const
@@ -96,6 +106,8 @@ void OwnStatus::handleReady(const Proto::PreloadedUserSettings &settings)
     connected = true;
     saved = settings.status.value_or(Proto::StatusSettings());
     lastPresence.clear();
+    voiceAndVideo = settings.voiceAndVideo.value_or(Proto::VoiceAndVideoSettings());
+    updateAway();
     onChanged();
 }
 
@@ -104,6 +116,8 @@ void OwnStatus::handleSettingsChanged(const Proto::PreloadedUserSettings &settin
     if (!loaded)
         return;
     saved = settings.status.value_or(Proto::StatusSettings());
+    voiceAndVideo = settings.voiceAndVideo.value_or(Proto::VoiceAndVideoSettings());
+    updateAway();
     onChanged();
 }
 
@@ -117,6 +131,96 @@ void OwnStatus::handleResumed()
 void OwnStatus::handleReconnecting()
 {
     connected = false;
+}
+
+void OwnStatus::setInputIdle(qint64 idleMs)
+{
+    const qint64 lastInputMs = QDateTime::currentMSecsSinceEpoch() - idleMs;
+    if (!systemAwayAtMs || lastInputMs > *systemAwayAtMs) {
+        systemAwayAtMs.reset();
+        lastActivityMs = std::max(lastInputMs, lastNotedActivityMs);
+    }
+    if (updateAway())
+        onChanged();
+}
+
+void OwnStatus::noteActivity()
+{
+    lastNotedActivityMs = QDateTime::currentMSecsSinceEpoch();
+    lastActivityMs = lastNotedActivityMs;
+    systemAwayAtMs.reset();
+    if (updateAway())
+        onChanged();
+}
+
+void OwnStatus::setSystemState(bool nowLocked, bool nowAsleep)
+{
+    if ((nowLocked && !screenLocked) || (nowAsleep && !asleep))
+        systemAwayAtMs = QDateTime::currentMSecsSinceEpoch();
+    screenLocked = nowLocked;
+    asleep = nowAsleep;
+    if (updateAway())
+        onChanged();
+}
+
+void OwnStatus::setIdleTimeout(std::optional<qint64> timeoutMs)
+{
+    idleTimeoutMs = timeoutMs;
+    if (updateAway())
+        onChanged();
+}
+
+uint32_t OwnStatus::pushDelaySeconds() const
+{
+    return voiceAndVideo.afkTimeoutSeconds.value_or(DefaultPushDelaySeconds);
+}
+
+void OwnStatus::setPushDelay(uint32_t seconds)
+{
+    if (!loaded || seconds == pushDelaySeconds())
+        return;
+
+    const Proto::VoiceAndVideoSettings before = voiceAndVideo;
+    voiceAndVideo.afkTimeoutSeconds = seconds;
+    updateAway();
+    onChanged();
+
+    QPointer<OwnStatus> self(this);
+    outlet.saveSettings(voiceAndVideo.toSettingsPatch(), [self, seconds, before](const Discord::SettingsPatchResult &result) {
+        if (self)
+            self->onPushDelaySaved(seconds, before, result);
+    });
+}
+
+void OwnStatus::onPushDelaySaved(uint32_t sent, const Proto::VoiceAndVideoSettings &before, const Discord::SettingsPatchResult &result)
+{
+    if (result.success)
+        return;
+
+    // a later pick or a settings update from elsewhere wins over the rollback
+    if (pushDelaySeconds() == sent) {
+        voiceAndVideo = before;
+        updateAway();
+        onChanged();
+    }
+    emit pushDelaySaveFailed(result.rateLimited ? tr("Rate limited, try again in a moment.") : result.error);
+}
+
+// since is the last input, not when idle was noticed
+bool OwnStatus::updateAway()
+{
+    const qint64 awayMs = QDateTime::currentMSecsSinceEpoch() - lastActivityMs;
+    const qint64 pushDelayMs = qint64(pushDelaySeconds()) * 1000;
+    const bool systemAway = screenLocked || asleep;
+    const bool idle = idleTimeoutMs && (awayMs > *idleTimeoutMs || systemAway);
+    const bool nextAfk = pushDelayMs == 0 || systemAway || systemAwayAtMs.has_value() || awayMs > std::min(pushDelayMs, OfficialIdleTimeoutMs);
+    if (idle == idleSinceMs.has_value() && nextAfk == afk)
+        return false;
+
+    if (idle != idleSinceMs.has_value())
+        idleSinceMs = idle ? std::optional<qint64>(lastActivityMs) : std::nullopt;
+    afk = nextAfk;
+    return true;
 }
 
 void OwnStatus::edit(const Proto::StatusSettings &settings)
@@ -208,9 +312,9 @@ void OwnStatus::updatePresence()
 Discord::UpdatePresence OwnStatus::presence() const
 {
     Discord::UpdatePresence presence;
-    presence.status = status();
-    presence.since = 0;
-    presence.afk = false;
+    presence.status = presenceStatus();
+    presence.since = idleSinceMs.value_or(0);
+    presence.afk = afk;
 
     const std::optional<Proto::CustomStatus> custom = customStatus();
     if (custom && status() != "invisible")

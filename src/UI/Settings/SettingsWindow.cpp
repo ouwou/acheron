@@ -2,6 +2,7 @@
 
 #include "AppearancePage.hpp"
 #include "GeneralPage.hpp"
+#include "StatusPage.hpp"
 
 #ifndef ACHERON_NO_VOICE
 #include "VoicePage.hpp"
@@ -15,8 +16,8 @@
 namespace Acheron {
 namespace UI {
 
-SettingsWindow::SettingsWindow(QWidget *parent)
-    : QWidget(parent, Qt::Window)
+SettingsWindow::SettingsWindow(Core::Session *session, QWidget *parent)
+    : QWidget(parent, Qt::Window), session(session)
 {
     setWindowTitle(tr("Settings"));
     resize(550, 400);
@@ -47,6 +48,9 @@ void SettingsWindow::setupUi()
     connect(general, &GeneralPage::animationCacheLimitChanged, this, &SettingsWindow::animationCacheLimitChanged);
     connect(general, &GeneralPage::animationSizeLimitChanged, this, &SettingsWindow::animationSizeLimitChanged);
 
+    statusPage = new StatusPage(session, this);
+    addPage(tr("Status"), statusPage);
+
     auto *appearance = new AppearancePage(this);
     addPage(tr("Appearance"), appearance);
     connect(appearance, &AppearancePage::channelListModeChanged, this, &SettingsWindow::channelListModeChanged);
@@ -69,6 +73,11 @@ void SettingsWindow::setupUi()
 
     mainLayout->addWidget(categoryList);
     mainLayout->addWidget(pages, 1);
+}
+
+void SettingsWindow::selectAccount(Core::Snowflake accountId)
+{
+    statusPage->selectAccount(accountId);
 }
 
 #ifndef ACHERON_NO_VOICE

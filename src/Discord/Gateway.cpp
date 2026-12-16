@@ -994,7 +994,7 @@ void Gateway::identify()
 
     UpdatePresence presence;
     presence.status = "unknown";
-    presence.since = 0;
+    presence.since = qint64(0);
     presence.afk = false;
 
     ClientState clientState;
