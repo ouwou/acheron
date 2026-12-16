@@ -1,10 +1,33 @@
 #include "UserSettings.hpp"
 
 #include "ProtoReader.hpp"
+#include "ProtoWriter.hpp"
 #include "Core/Logging.hpp"
 
 namespace Acheron {
 namespace Proto {
+
+namespace {
+
+// google.protobuf.StringValue
+QByteArray stringValue(const QString &value)
+{
+    ProtoWriter writer;
+    if (!value.isEmpty())
+        writer.writeString(1, value);
+    return writer.bytes();
+}
+
+// google.protobuf.BoolValue and UInt64Value
+QByteArray varintValue(uint64_t value)
+{
+    ProtoWriter writer;
+    if (value)
+        writer.writeVarint(1, value);
+    return writer.bytes();
+}
+
+} // namespace
 
 GuildFolder GuildFolder::fromProto(ProtoReader &reader)
 {
@@ -133,7 +156,7 @@ CustomStatus CustomStatus::fromProto(ProtoReader &reader)
     CustomStatus custom;
     Tag tag;
 
-    while (reader.readTag(tag)) {
+    for (size_t fieldStart = reader.position(); reader.readTag(tag); fieldStart = reader.position()) {
         switch (tag.fieldNumber) {
         // string text
         case 1: {
@@ -178,8 +201,22 @@ CustomStatus CustomStatus::fromProto(ProtoReader &reader)
                 reader.skipField(tag.wireType);
             break;
         }
+        // optional google.protobuf.StringValue label
+        case 6: {
+            if (tag.wireType == WireType::LENGTH_DELIMITED) {
+                QByteArray nested;
+                if (reader.readLengthDelimited(nested)) {
+                    ProtoReader nestedReader(nested);
+                    custom.label = readStringValue(nestedReader);
+                }
+            } else {
+                reader.skipField(tag.wireType);
+            }
+            break;
+        }
         default:
-            reader.skipField(tag.wireType);
+            if (reader.skipField(tag.wireType))
+                custom.unknownFields.append(reader.bytesSince(fieldStart));
             break;
         }
     }
@@ -187,12 +224,30 @@ CustomStatus CustomStatus::fromProto(ProtoReader &reader)
     return custom;
 }
 
+QByteArray CustomStatus::toProto() const
+{
+    ProtoWriter writer;
+    if (!text.isEmpty())
+        writer.writeString(1, text);
+    if (emojiId)
+        writer.writeFixed64(2, emojiId);
+    if (!emojiName.isEmpty())
+        writer.writeString(3, emojiName);
+    if (expiresAtMs)
+        writer.writeFixed64(4, expiresAtMs);
+    if (createdAtMs)
+        writer.writeFixed64(5, createdAtMs);
+    if (label)
+        writer.writeBytes(6, stringValue(*label));
+    return writer.bytes() + unknownFields;
+}
+
 StatusSettings StatusSettings::fromProto(ProtoReader &reader)
 {
     StatusSettings settings;
     Tag tag;
 
-    while (reader.readTag(tag)) {
+    for (size_t fieldStart = reader.position(); reader.readTag(tag); fieldStart = reader.position()) {
         switch (tag.fieldNumber) {
         // optional google.protobuf.StringValue status
         case 1: {
@@ -242,13 +297,50 @@ StatusSettings StatusSettings::fromProto(ProtoReader &reader)
                 reader.skipField(tag.wireType);
             break;
         }
+        // optional google.protobuf.UInt64Value status_created_at_ms
+        case 5: {
+            if (tag.wireType == WireType::LENGTH_DELIMITED) {
+                QByteArray nested;
+                if (reader.readLengthDelimited(nested)) {
+                    ProtoReader nestedReader(nested);
+                    settings.statusCreatedAtMs = readUInt64Value(nestedReader);
+                }
+            } else {
+                reader.skipField(tag.wireType);
+            }
+            break;
+        }
         default:
-            reader.skipField(tag.wireType);
+            if (reader.skipField(tag.wireType))
+                settings.unknownFields.append(reader.bytesSince(fieldStart));
             break;
         }
     }
 
     return settings;
+}
+
+QByteArray StatusSettings::toProto() const
+{
+    ProtoWriter writer;
+    if (status)
+        writer.writeBytes(1, stringValue(*status));
+    if (customStatus)
+        writer.writeBytes(2, customStatus->toProto());
+    if (showCurrentGame)
+        writer.writeBytes(3, varintValue(*showCurrentGame ? 1 : 0));
+    if (statusExpiresAtMs)
+        writer.writeFixed64(4, statusExpiresAtMs);
+    if (statusCreatedAtMs)
+        writer.writeBytes(5, varintValue(*statusCreatedAtMs));
+    return writer.bytes() + unknownFields;
+}
+
+QByteArray StatusSettings::toSettingsPatch() const
+{
+    ProtoWriter writer;
+    writer.writeBytes(11, toProto());
+    return writer.bytes();
 }
 
 LocalizationSettings LocalizationSettings::fromProto(ProtoReader &reader)
@@ -269,6 +361,31 @@ LocalizationSettings LocalizationSettings::fromProto(ProtoReader &reader)
             } else {
                 reader.skipField(tag.wireType);
             }
+            break;
+        }
+        default:
+            reader.skipField(tag.wireType);
+            break;
+        }
+    }
+
+    return settings;
+}
+
+AppearanceSettings AppearanceSettings::fromProto(ProtoReader &reader)
+{
+    AppearanceSettings settings;
+    Tag tag;
+
+    while (reader.readTag(tag)) {
+        switch (tag.fieldNumber) {
+        // TimestampHourCycle timestamp_hour_cycle
+        case 9: {
+            uint64_t value = 0;
+            if (tag.wireType != WireType::VARINT)
+                reader.skipField(tag.wireType);
+            else if (reader.readVarint(value) && (value == uint64_t(TimestampHourCycle::H12) || value == uint64_t(TimestampHourCycle::H23)))
+                settings.timestampHourCycle = TimestampHourCycle(value);
             break;
         }
         default:
@@ -313,6 +430,19 @@ PreloadedUserSettings PreloadedUserSettings::fromProto(ProtoReader &reader)
             }
             break;
         }
+        // optional AppearanceSettings appearance
+        case 13: {
+            if (tag.wireType == WireType::LENGTH_DELIMITED) {
+                QByteArray nested;
+                if (reader.readLengthDelimited(nested)) {
+                    ProtoReader nestedReader(nested);
+                    settings.appearance = AppearanceSettings::fromProto(nestedReader);
+                }
+            } else {
+                reader.skipField(tag.wireType);
+            }
+            break;
+        }
         // optional GuildFolders guild_folders
         case 14: {
             if (tag.wireType == WireType::LENGTH_DELIMITED) {
@@ -341,42 +471,15 @@ PreloadedUserSettings PreloadedUserSettings::fromBase64(const QString &base64)
     return fromProto(reader);
 }
 
-void StatusSettings::mergeFrom(const StatusSettings &other)
-{
-    if (other.status.has_value())
-        status = other.status;
-    if (other.customStatus.has_value())
-        customStatus = other.customStatus;
-    if (other.showCurrentGame.has_value())
-        showCurrentGame = other.showCurrentGame;
-    if (other.statusExpiresAtMs != 0)
-        statusExpiresAtMs = other.statusExpiresAtMs;
-}
-
-void LocalizationSettings::mergeFrom(const LocalizationSettings &other)
-{
-    if (other.locale.has_value())
-        locale = other.locale;
-}
-
 void PreloadedUserSettings::mergeFrom(const PreloadedUserSettings &other)
 {
     if (other.guildFolders.has_value())
         guildFolders = other.guildFolders;
-
-    if (other.localization.has_value()) {
-        if (localization.has_value())
-            localization->mergeFrom(other.localization.value());
-        else
-            localization = other.localization;
-    }
-
-    if (!other.status.has_value())
-        return;
-
-    if (status.has_value())
-        status->mergeFrom(other.status.value());
-    else
+    if (other.localization.has_value())
+        localization = other.localization;
+    if (other.appearance.has_value())
+        appearance = other.appearance;
+    if (other.status.has_value())
         status = other.status;
 }
 

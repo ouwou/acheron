@@ -14,6 +14,7 @@ private slots:
     void testMentionsBecomeRaw();
     void testEditedMentionStaysPlain();
     void testRawMentionsRoundTrip();
+    void testRepeatedMentionsRoundTrip();
 };
 
 void TestMentionText::testMentionsBecomeRaw()
@@ -59,6 +60,17 @@ void TestMentionText::testRawMentionsRoundTrip()
                        {});
 
     QCOMPARE(document.toPlainText(), QStringLiteral("hi @bob and @mods\nin #general, <@999> <:pepe:1>"));
+    QCOMPARE(toMessageText(&document), raw);
+}
+
+void TestMentionText::testRepeatedMentionsRoundTrip()
+{
+    const QString raw = QStringLiteral("<@123><@123><@!123>");
+    QTextDocument document;
+    QTextCursor cursor(&document);
+    insertWithMentions(cursor, raw, [](MentionKind, Acheron::Core::Snowflake) { return QStringLiteral("@bob"); }, {});
+
+    QCOMPARE(document.toPlainText(), QStringLiteral("@bob@bob@bob"));
     QCOMPARE(toMessageText(&document), raw);
 }
 

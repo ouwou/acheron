@@ -7,10 +7,12 @@
 #include <QHash>
 #include <QList>
 #include <QPixmap>
+#include <QTimer>
 #include <QUrl>
 
 #include <functional>
 
+#include "Core/Markdown/Parser.hpp"
 #include "Core/Snowflake.hpp"
 
 class QTextDocument;
@@ -72,6 +74,7 @@ public:
     void setForum(Snowflake forumId, Snowflake guildId);
     void setDisplayNameResolver(DisplayNameResolver resolver);
     void setRoleColorResolver(RoleColorResolver resolver);
+    void setMarkdownRenderer(Core::Markdown::RenderFn renderer);
     void refreshAuthors();
     void refreshPost(Snowflake threadId);
 
@@ -102,6 +105,7 @@ private:
     [[nodiscard]] bool isTagEmojiUrl(const QUrl &url) const;
     [[nodiscard]] QPixmap fetchedPixmap(const QUrl &url, const QSize &size) const;
     void invalidatePreview(Snowflake threadId) const;
+    void refreshRelativeTimes();
 
     static constexpr int kThumbFetchPx = 160;
     static constexpr int kTagEmojiPx = 32;
@@ -112,6 +116,7 @@ private:
     Snowflake accountId;
     DisplayNameResolver displayNameResolver;
     RoleColorResolver roleColorResolver;
+    Core::Markdown::RenderFn markdownRenderer;
     Snowflake currentForumId;
     Snowflake currentGuildId;
     QList<Snowflake> rows;
@@ -125,6 +130,7 @@ private:
     QHash<Snowflake, TagInfo> tagInfo;
     mutable QHash<Snowflake, QString> previewContentCache;
     mutable QCache<Snowflake, QTextDocument> previewDocCache;
+    mutable QTimer relativeTimeTimer;
 };
 
 } // namespace UI
