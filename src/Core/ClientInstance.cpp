@@ -215,6 +215,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
         txn.commit();
 
         presenceManager->setSelfUserId(ready.user->id.get());
+        presenceManager->setSelfSessionId(gatewaySessionId);
         presenceManager->reset();
         if (ready.mergedPresences.hasValue())
             presenceManager->loadMergedPresences(ready.mergedPresences.get(), guildIds);

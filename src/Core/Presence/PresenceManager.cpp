@@ -42,6 +42,11 @@ void PresenceManager::setSelfUserId(Snowflake userId)
     selfUserId = userId;
 }
 
+void PresenceManager::setSelfSessionId(const QString &sessionId)
+{
+    selfSessionId = sessionId;
+}
+
 void PresenceManager::reset()
 {
     for (auto it = presences.cbegin(); it != presences.cend(); ++it)
@@ -50,7 +55,6 @@ void PresenceManager::reset()
     presences.clear();
     selfPresence = PresenceEntry();
     selfCustomStatus.reset();
-    sessionsReplaceSeen = false;
     showCurrentGame = true;
     markDirty(selfUserId);
 }
@@ -175,8 +179,7 @@ void PresenceManager::applyOwnStatus(const OwnStatus &own)
 {
     showCurrentGame = own.settings().showCurrentGame.value_or(true);
 
-    if (!sessionsReplaceSeen)
-        selfPresence.status = Discord::parseStatus(own.presenceStatus());
+    selfPresence.status = Discord::parseStatus(own.presenceStatus());
 
     selfCustomStatus.reset();
     if (const std::optional<Proto::CustomStatus> source = own.customStatus()) {
@@ -322,65 +325,22 @@ void PresenceManager::onPresencesReplace(const QList<Discord::Presence> &replace
         apply(presence, {});
 }
 
+// as the official client: your own dot is your chosen status, the other sessions only add what the active one is playing
 void PresenceManager::onSessionsReplace(const QList<Discord::UserSession> &sessions)
 {
-    if (sessions.isEmpty())
-        return;
-
-    const Discord::UserSession *chosen = nullptr;
+    QList<Discord::Activity> remoteActivities;
     for (const Discord::UserSession &session : sessions) {
-        if (session.isAggregate()) {
-            chosen = &session;
+        const bool active = session.active.hasValue() && session.active.get();
+        const bool ours = session.sessionId.hasValue() && session.sessionId.get() == selfSessionId;
+        if (active && !ours) {
+            if (session.activities.hasValue())
+                remoteActivities = session.activities.get();
             break;
         }
     }
 
-    if (chosen == nullptr) {
-        for (const Discord::UserSession &session : sessions) {
-            if (session.active.hasValue() && session.active.get()) {
-                chosen = &session;
-                break;
-            }
-        }
-    }
-
-    // no overall session (Discord often leaves it out): you're shown as the most present of your
-    // connections, so Online on one computer wins over Idle on another or on the phone
-    if (chosen == nullptr) {
-        const auto rank = [](Discord::StatusType status) {
-            switch (status) {
-            case Discord::StatusType::DND:
-                return 4;
-            case Discord::StatusType::ONLINE:
-                return 3;
-            case Discord::StatusType::IDLE:
-                return 2;
-            case Discord::StatusType::INVISIBLE:
-                return 1;
-            default:
-                return 0;
-            }
-        };
-        const auto activityCount = [](const Discord::UserSession &session) {
-            return session.activities.hasValue() ? session.activities.get().size() : 0;
-        };
-        for (const Discord::UserSession &session : sessions) {
-            if (chosen == nullptr || rank(session.statusType()) > rank(chosen->statusType()) ||
-                (rank(session.statusType()) == rank(chosen->statusType()) && activityCount(session) > activityCount(*chosen)))
-                chosen = &session;
-        }
-    }
-
-    selfPresence.status = chosen->statusType();
-    if (selfPresence.status == Discord::StatusType::UNKNOWN)
-        selfPresence.status = Discord::StatusType::ONLINE;
-    rebuildSelfActivities(chosen->activities.hasValue() ? chosen->activities.get()
-                                                        : QList<Discord::Activity>());
-
-    selfPresence.clientStatus = Discord::ClientStatus();
+    rebuildSelfActivities(remoteActivities);
     selfPresence.receivedAtMs = QDateTime::currentMSecsSinceEpoch();
-    sessionsReplaceSeen = true;
-
     markDirty(selfUserId);
 }
 

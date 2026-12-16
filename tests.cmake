@@ -37,6 +37,7 @@ add_unit_test(MessageQueue src/Discord/MessageQueue.cpp LIBS Qt::Network INCLUDE
 add_unit_test(MessageTimeFormat src/Core/MessageTimeFormat.cpp src/Proto/UserSettings.cpp src/Core/Snowflake.cpp ${PROTO_SOURCES})
 add_unit_test(OrderedJson src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Discord/ContextProperties.cpp)
 add_unit_test(OwnStatus src/Core/Presence/OwnStatus.cpp src/Proto/UserSettings.cpp src/Core/OrderedJson.cpp src/Core/Snowflake.cpp ${PROTO_SOURCES} LIBS Qt::Network)
+add_unit_test(PresenceManager src/Core/Presence/PresenceManager.cpp src/Core/Presence/ActivityFormat.cpp src/Core/Presence/OwnStatus.cpp src/Proto/UserSettings.cpp src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp ${PROTO_SOURCES} LIBS Qt::Gui Qt::Network)
 add_unit_test(PlainToolTip LIBS Qt::Gui)
 add_unit_test(Proto src/Proto/FrecencySettings.cpp ${PROTO_SOURCES})
 add_unit_test(Proxy src/Core/ProxyConfig.cpp src/Core/ImageManager.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp src/Discord/Voice/Socks5UdpAssociation.cpp
