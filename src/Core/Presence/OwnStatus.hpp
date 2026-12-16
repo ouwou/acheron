@@ -34,6 +34,8 @@ public:
     [[nodiscard]] const Proto::StatusSettings &settings() const { return edited ? *edited : saved; }
     // online, idle, dnd or invisible
     [[nodiscard]] QString status() const;
+    // status() with online turned idle while away from the computer
+    [[nodiscard]] QString presenceStatus() const;
     [[nodiscard]] std::optional<Proto::CustomStatus> customStatus() const;
 
     void setStatus(const QString &status);
@@ -45,9 +47,21 @@ public:
     void handleReconnecting();
     void updatePresence();
 
+    void setInputIdle(qint64 idleMs);
+    void noteActivity();
+    // nullopt never goes idle, afk still follows the push delay
+    void setIdleTimeout(std::optional<qint64> timeoutMs);
+    // idle and afk at once while locked or asleep, like the official client
+    void setSystemState(bool screenLocked, bool asleep);
+
+    // the account's "mobile push notification delay", 0 means always
+    [[nodiscard]] uint32_t pushDelaySeconds() const;
+    void setPushDelay(uint32_t seconds);
+
 signals:
     void changed();
     void saveFailed(const QString &error);
+    void pushDelaySaveFailed(const QString &error);
 
 private:
     void edit(const Proto::StatusSettings &settings);
@@ -55,6 +69,8 @@ private:
     void onSaved(const Discord::SettingsPatchResult &result);
     void onChanged();
     void scheduleExpiry();
+    void onPushDelaySaved(uint32_t sent, const Proto::VoiceAndVideoSettings &before, const Discord::SettingsPatchResult &result);
+    bool updateAway();
     [[nodiscard]] Discord::UpdatePresence presence() const;
     [[nodiscard]] Discord::CustomStatusActivity activityFor(const Proto::CustomStatus &custom) const;
 
@@ -70,6 +86,17 @@ private:
     QTimer presenceTimer;
     Discord::PresenceLimiter presenceLimiter;
     QByteArray lastPresence;
+
+    qint64 lastActivityMs;
+    qint64 lastNotedActivityMs = 0;
+    std::optional<qint64> idleSinceMs;
+    // input from before the last lock or sleep doesn't end afk
+    std::optional<qint64> systemAwayAtMs;
+    bool screenLocked = false;
+    bool asleep = false;
+    bool afk = false;
+    std::optional<qint64> idleTimeoutMs;
+    Proto::VoiceAndVideoSettings voiceAndVideo;
 };
 
 } // namespace Core

@@ -120,6 +120,10 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     connect(voiceManager, &Audio::VoiceManager::voiceConnected, this, &ClientInstance::onVoiceConnected);
     connect(voiceManager, &Audio::VoiceManager::voiceDisconnected, this, &ClientInstance::onVoiceDisconnected);
     connect(voiceManager, &Audio::VoiceManager::selfAudioToggled, this, &ClientInstance::onSelfAudioToggled);
+    connect(voiceManager, &Audio::VoiceManager::speakingChanged, this, [this](bool speaking) {
+        if (speaking)
+            ownStatusManager->noteActivity();
+    });
     voiceManager->setChannelKindLookup([this](Snowflake channelId) {
         Audio::VoiceChannelKind kind;
         const std::optional<Discord::Channel> channel = getChannel(channelId);
