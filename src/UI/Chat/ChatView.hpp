@@ -80,6 +80,7 @@ public:
     bool replyBarHoveredAtPaint() const { return hoveredReplyBar; }
     MarkdownDecorations::Hovered hoveredTextAtPaint(const DocCacheKey &document) const { return hoveredText && hoveredText->first == document ? hoveredText->second : MarkdownDecorations::Hovered(); }
     int hoveredMessageRowAtPaint() const { return hoveredMessage.isValid() ? hoveredMessage.row() : -1; }
+    bool canRemoveEmbeds(const QModelIndex &index) const;
     int editingRow() const { return currentEditingIndex.isValid() ? currentEditingIndex.row() : -1; }
 
     void setShowAllTimestamps(bool show);
@@ -143,6 +144,7 @@ signals:
     void atBottomChanged(bool atBottom);
     void editMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId, const QString &currentContent);
     void deleteMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
+    void removeEmbedsRequested(Core::Snowflake channelId, Core::Snowflake messageId, qint64 currentFlags);
     void pinMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
     void unpinMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
     void replyToMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
@@ -199,6 +201,7 @@ private:
     void updateJumpToPresentBar();
     bool canShowActionBar(const QModelIndex &index) const;
     bool canDeleteMessage(const QModelIndex &index) const;
+    bool overEmbedRemoveButton(const ChatLayout::ResolvedLayout &resolved, const QModelIndex &index, const QPoint &pos) const;
     QModelIndex messageUnderCursor(const QPoint &globalPos) const;
     QPoint actionBarPosition(const QModelIndex &index) const;
     void updateHoveredMessage();
