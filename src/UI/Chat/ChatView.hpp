@@ -143,6 +143,7 @@ signals:
     void atBottomChanged(bool atBottom);
     void editMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId, const QString &currentContent);
     void deleteMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
+    void forwardMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
     void pinMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
     void unpinMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
     void replyToMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
@@ -199,6 +200,7 @@ private:
     void updateJumpToPresentBar();
     bool canShowActionBar(const QModelIndex &index) const;
     bool canDeleteMessage(const QModelIndex &index) const;
+    bool canForwardMessage(const QModelIndex &index) const;
     QModelIndex messageUnderCursor(const QPoint &globalPos) const;
     QPoint actionBarPosition(const QModelIndex &index) const;
     void updateHoveredMessage();

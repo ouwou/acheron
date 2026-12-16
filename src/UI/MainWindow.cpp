@@ -59,6 +59,7 @@
 #include "BrowserCaptchaResolver.hpp"
 #include "Dialogs/ChannelTopicPopup.hpp"
 #include "Dialogs/ReactionsPopup.hpp"
+#include "Dialogs/ForwardPopup.hpp"
 #include "Dialogs/ConfirmPopup.hpp"
 #include "Dialogs/CustomStatusPopup.hpp"
 #include "Dialogs/UserProfilePopup.hpp"
@@ -174,6 +175,68 @@ ReactionsPopup::RemovableReactors removableReactorsIn(Core::ClientInstance *inst
 bool isPrivateChannel(Core::ClientInstance *instance, Core::Snowflake channelId)
 {
     return !instance->discord()->getGuildIdForChannel(channelId).isValid();
+}
+
+QIcon iconFrom(const QVariant &decoration)
+{
+    if (decoration.canConvert<QIcon>())
+        return decoration.value<QIcon>();
+    if (decoration.canConvert<QPixmap>())
+        return QIcon(decoration.value<QPixmap>());
+    return {};
+}
+
+struct ForwardTargets
+{
+    QList<ForwardPopup::Destination> destinations; // most recently active first
+    QList<ForwardPopup::Server> servers;           // in the channel list's order
+};
+
+// the DMs and channels of the account a message can be forwarded to
+ForwardTargets forwardTargets(ChannelTreeModel *model, Core::ClientInstance *instance, Core::Snowflake fromChannelId)
+{
+    ChannelNode *accountNode = ChannelTreeModel::getAccountNodeFor(model->findChannelTreeNode(fromChannelId, instance->accountId()));
+    if (!accountNode)
+        return {};
+
+    ForwardTargets targets;
+    QSet<Core::Snowflake> serversListed;
+    QList<std::pair<Core::Snowflake, ForwardPopup::Destination>> found;
+    std::function<void(ChannelNode *)> collect = [&](ChannelNode *node) {
+        for (const auto &child : node->children) {
+            ChannelNode *channel = child.get();
+            const bool isDm = channel->type == ChannelNode::Type::DMChannel;
+            const bool isGuildText = channel->type == ChannelNode::Type::Channel || channel->type == ChannelNode::Type::VoiceChannel;
+            if (!isDm && !isGuildText) {
+                collect(channel);
+                continue;
+            }
+            if (channel->unavailable || channel->isArchived ||
+                (isGuildText && !instance->permissions()->hasChannelPermission(instance->accountId(), channel->id, Discord::Permission::SEND_MESSAGES)))
+                continue;
+
+            ForwardPopup::Destination destination;
+            destination.channelId = channel->id;
+            destination.name = isDm ? channel->name : QStringLiteral("#") + channel->name;
+            ChannelNode *guild = isDm ? nullptr : ChannelTreeModel::findGuildNode(channel);
+            destination.icon = iconFrom(model->data(model->indexForNode(guild ? guild : channel), Qt::DecorationRole));
+            if (guild) {
+                destination.place = guild->name;
+                destination.guildId = guild->id;
+                if (!serversListed.contains(guild->id)) {
+                    serversListed.insert(guild->id);
+                    targets.servers.append({ guild->id, guild->name, destination.icon });
+                }
+            }
+            found.append({ channel->lastMessageId, destination });
+        }
+    };
+    collect(accountNode);
+
+    std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    for (const auto &entry : found)
+        targets.destinations.append(entry.second);
+    return targets;
 }
 
 bool canPinMessagesIn(Core::ClientInstance *instance, Core::Snowflake channelId)
@@ -1774,6 +1837,25 @@ void MainWindow::setupUi()
             [this](Snowflake channelId, Snowflake messageId) {
                 if (currentInstance)
                     currentInstance->messages()->cancelSend(channelId, QString::number(messageId));
+            });
+
+    connect(chatView, &ChatView::forwardMessageRequested, this,
+            [this](Snowflake channelId, Snowflake messageId) {
+                if (!currentInstance)
+                    return;
+
+                const ForwardTargets targets = forwardTargets(channelTreeModel, currentInstance, channelId);
+                ForwardPopup popup(targets.destinations, targets.servers, this);
+                if (popup.exec() != QDialog::Accepted || !currentInstance)
+                    return;
+
+                const Snowflake guildId = currentInstance->discord()->getGuildIdForChannel(channelId);
+                const QString message = popup.message();
+                for (Snowflake destination : popup.chosenChannels()) {
+                    currentInstance->discord()->forwardMessage(destination, channelId, guildId, messageId);
+                    if (!message.isEmpty())
+                        currentInstance->discord()->sendMessage(destination, message, QString::number(Snowflake::generateNonce()));
+                }
             });
 
     connect(chatView, &ChatView::deleteMessageRequested, this,
