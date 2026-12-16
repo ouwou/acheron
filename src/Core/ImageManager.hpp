@@ -64,8 +64,7 @@ public:
 
     [[nodiscard]] bool isCached(const QUrl &url, const QSize &size);
     [[nodiscard]] bool isUnavailable(const ImageRequestKey &key) const;
-    // Discord's media proxy won't make a preview of this image (it answers 415 Unsupported Media Type,
-    // e.g. for a photo of over 100 megapixels), so it's shown as a file, like the official client does
+    // the media proxy answered 415 for it (e.g. photos over 100 megapixels)
     [[nodiscard]] bool hasNoPreview(const QUrl &url) const { return noPreview.contains(url); }
     [[nodiscard]] bool willNeverLoad(const ImageRequestKey &key) const;
     [[nodiscard]] QString rawDownloadPath(const QUrl &url, const QSize &size) const;

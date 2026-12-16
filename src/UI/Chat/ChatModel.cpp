@@ -125,7 +125,7 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
         if (Discord::Cdn::isStickerUrl(url))
             refreshRowsShowingSticker(url);
         else if (this->imageManager->hasNoPreview(url))
-            refreshRowsShowingAttachment(url); // now a file instead of a picture
+            refreshRowsShowingAttachment(url);
     });
 
     connect(imageManager, &Core::ImageManager::imageFetched, this,
@@ -552,7 +552,6 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
             data.proxyUrl = QUrl(*att.proxyUrl);
             data.originalUrl = QUrl(*att.url);
             const MediaFlags media = mediaFlagsFor(att, visible);
-            // an image Discord won't make a preview of shows as a file, like in the official client
             data.isImage = media.isImage && !imageManager->hasNoPreview(data.proxyUrl);
             data.contentType = media.contentType;
             data.isVideo = media.isVideo;
@@ -1412,7 +1411,8 @@ ChatModel::MediaFlags ChatModel::mediaFlagsFor(const Discord::Attachment &att, c
         return *cached;
 
     MediaFlags flags;
-    flags.isImage = att.isImage();
+    // as the official client: an image discord gave no size for is shown as a file
+    flags.isImage = att.isImage() && att.hasPictureSize();
     flags.contentType = att.contentType.hasValue() ? *att.contentType : QString();
 
     const QUrl url(att.url.hasValue() ? *att.url : QString());
