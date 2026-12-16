@@ -80,7 +80,7 @@ int main(int argc, char *argv[])
     app.setDesktopFileName("io.github.ouwou.acheron");
 
     Core::SingleInstance instance;
-    if (!instance.claim())
+    if (!instance.claimOrShowRunning())
         return 0;
     if (!Core::Theme::Manager::startsWithSystemStyle())
         app.setStyle("Fusion");

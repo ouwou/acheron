@@ -7,56 +7,82 @@
 #include <QStandardPaths>
 #include <QThread>
 
+#ifdef Q_OS_WINDOWS
+#include <windows.h>
+#endif
+
 namespace Acheron {
 namespace Core {
 
-static QString dataDir()
+namespace {
+
+constexpr int ConnectAttempts = 20;
+constexpr int ConnectWaitMs = 100;
+
+QString makeDataDir()
 {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
     QDir().mkpath(dir);
-    return dir;
+    return QDir(dir).absolutePath();
 }
+
+// local server names are machine-wide, so it's named after the data folder
+QString serverNameFor(const QString &dataDir)
+{
+    const QByteArray hash = QCryptographicHash::hash(dataDir.toUtf8(), QCryptographicHash::Sha1).toHex().left(16);
+    return QStringLiteral("acheron-") + QString::fromLatin1(hash);
+}
+
+} // namespace
 
 SingleInstance::SingleInstance(QObject *parent)
-    : QObject(parent),
-      // local server names are shared by everyone on the machine, so tell copies apart by their data folder
-      serverName(QStringLiteral("acheron-") +
-                 QString::fromLatin1(QCryptographicHash::hash(QDir(dataDir()).absolutePath().toUtf8(),
-                                                              QCryptographicHash::Sha1)
-                                             .toHex()
-                                             .left(16))),
-      lock(QDir(dataDir()).filePath(QStringLiteral("instance.lock")))
+    : QObject(parent), dataDir(makeDataDir()), serverName(serverNameFor(dataDir)), lock(QDir(dataDir).filePath(QStringLiteral("instance.lock")))
 {
-    lock.setStaleLockTime(0); // only ever taken over from a copy that is no longer running
+    // only taken over when the process that left it is gone, never by age
+    lock.setStaleLockTime(0);
 }
 
-bool SingleInstance::claim()
+bool SingleInstance::claimOrShowRunning()
 {
-    if (lock.tryLock(100)) {
-        server = new QLocalServer(this);
-        QLocalServer::removeServer(serverName); // left behind by a copy that crashed
-        server->setSocketOptions(QLocalServer::UserAccessOption);
-        connect(server, &QLocalServer::newConnection, this, [this]() {
-            while (QLocalSocket *socket = server->nextPendingConnection()) {
-                connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-                emit showRequested();
-            }
-        });
-        server->listen(serverName);
+    if (lock.tryLock(ConnectWaitMs)) {
+        listen();
         return true;
     }
+    askRunningToShow();
+    return false;
+}
 
-    // the running one may still be starting up, so give it a moment to start listening
-    for (int attempt = 0; attempt < 20; ++attempt) {
+void SingleInstance::listen()
+{
+    server = new QLocalServer(this);
+    QLocalServer::removeServer(serverName);
+    server->setSocketOptions(QLocalServer::UserAccessOption);
+    connect(server, &QLocalServer::newConnection, this, [this]() {
+        while (QLocalSocket *socket = server->nextPendingConnection()) {
+            connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            emit showRequested();
+        }
+    });
+    server->listen(serverName);
+}
+
+void SingleInstance::askRunningToShow()
+{
+#ifdef Q_OS_WINDOWS
+    // windows won't let the running one take focus unless the new one hands it over, chromium does this too
+    AllowSetForegroundWindow(ASFW_ANY);
+#endif
+
+    // it may still be starting up and not listening yet
+    for (int attempt = 0; attempt < ConnectAttempts; ++attempt) {
         QLocalSocket socket;
         socket.connectToServer(serverName);
-        if (socket.waitForConnected(100)) {
+        if (socket.waitForConnected(ConnectWaitMs)) {
             socket.disconnectFromServer();
-            return false;
+            return;
         }
-        QThread::msleep(100);
+        QThread::msleep(ConnectWaitMs);
     }
-    return false;
 }
 
 } // namespace Core
