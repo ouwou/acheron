@@ -186,13 +186,21 @@ QIcon iconFrom(const QVariant &decoration)
     return {};
 }
 
-// the DMs and channels of the account a message can be forwarded to, most recently active first
-QList<ForwardPopup::Destination> forwardDestinations(ChannelTreeModel *model, Core::ClientInstance *instance, Core::Snowflake fromChannelId)
+struct ForwardTargets
+{
+    QList<ForwardPopup::Destination> destinations; // most recently active first
+    QList<ForwardPopup::Server> servers;           // in the channel list's order
+};
+
+// the DMs and channels of the account a message can be forwarded to
+ForwardTargets forwardTargets(ChannelTreeModel *model, Core::ClientInstance *instance, Core::Snowflake fromChannelId)
 {
     ChannelNode *accountNode = ChannelTreeModel::getAccountNodeFor(model->findChannelTreeNode(fromChannelId, instance->accountId()));
     if (!accountNode)
         return {};
 
+    ForwardTargets targets;
+    QSet<Core::Snowflake> serversListed;
     QList<std::pair<Core::Snowflake, ForwardPopup::Destination>> found;
     std::function<void(ChannelNode *)> collect = [&](ChannelNode *node) {
         for (const auto &child : node->children) {
@@ -211,19 +219,24 @@ QList<ForwardPopup::Destination> forwardDestinations(ChannelTreeModel *model, Co
             destination.channelId = channel->id;
             destination.name = isDm ? channel->name : QStringLiteral("#") + channel->name;
             ChannelNode *guild = isDm ? nullptr : ChannelTreeModel::findGuildNode(channel);
-            if (guild)
-                destination.place = guild->name;
             destination.icon = iconFrom(model->data(model->indexForNode(guild ? guild : channel), Qt::DecorationRole));
+            if (guild) {
+                destination.place = guild->name;
+                destination.guildId = guild->id;
+                if (!serversListed.contains(guild->id)) {
+                    serversListed.insert(guild->id);
+                    targets.servers.append({ guild->id, guild->name, destination.icon });
+                }
+            }
             found.append({ channel->lastMessageId, destination });
         }
     };
     collect(accountNode);
 
     std::stable_sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-    QList<ForwardPopup::Destination> destinations;
     for (const auto &entry : found)
-        destinations.append(entry.second);
-    return destinations;
+        targets.destinations.append(entry.second);
+    return targets;
 }
 
 bool canPinMessagesIn(Core::ClientInstance *instance, Core::Snowflake channelId)
@@ -1831,7 +1844,8 @@ void MainWindow::setupUi()
                 if (!currentInstance)
                     return;
 
-                ForwardPopup popup(forwardDestinations(channelTreeModel, currentInstance, channelId), this);
+                const ForwardTargets targets = forwardTargets(channelTreeModel, currentInstance, channelId);
+                ForwardPopup popup(targets.destinations, targets.servers, this);
                 if (popup.exec() != QDialog::Accepted || !currentInstance)
                     return;
 

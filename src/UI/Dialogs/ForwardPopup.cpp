@@ -1,5 +1,6 @@
 #include "ForwardPopup.hpp"
 
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -7,13 +8,20 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace Acheron {
 namespace UI {
 
 static constexpr int ChannelIdRole = Qt::UserRole;
 static constexpr int SearchTextRole = Qt::UserRole + 1;
+static constexpr int GuildIdRole = Qt::UserRole + 2;
 
-ForwardPopup::ForwardPopup(const QList<Destination> &destinations, QWidget *parent)
+// the server filter's choices besides servers
+static constexpr quint64 AllPlaces = ~quint64(0);
+static constexpr quint64 DirectMessages = 0;
+
+ForwardPopup::ForwardPopup(const QList<Destination> &destinations, const QList<Server> &servers, QWidget *parent)
     : BasePopup(parent)
 {
     auto *layout = new QVBoxLayout(getContainer());
@@ -31,6 +39,16 @@ ForwardPopup::ForwardPopup(const QList<Destination> &destinations, QWidget *pare
     hint->setWordWrap(true);
     layout->addWidget(hint);
 
+    // narrows the list to one server, or to DMs; all of them until one is picked
+    serverFilter = new QComboBox(getContainer());
+    serverFilter->addItem(tr("All servers"), QVariant::fromValue(AllPlaces));
+    const bool hasDms = std::any_of(destinations.begin(), destinations.end(), [](const Destination &d) { return !d.guildId.isValid(); });
+    if (hasDms)
+        serverFilter->addItem(tr("Direct Messages"), QVariant::fromValue(DirectMessages));
+    for (const Server &server : servers)
+        serverFilter->addItem(server.icon, server.name, QVariant::fromValue(quint64(server.id)));
+    layout->addWidget(serverFilter);
+
     search = new QLineEdit(getContainer());
     search->setPlaceholderText(tr("Search"));
     search->setClearButtonEnabled(true);
@@ -45,6 +63,7 @@ ForwardPopup::ForwardPopup(const QList<Destination> &destinations, QWidget *pare
         auto *item = new QListWidgetItem(destination.icon, text, list);
         item->setData(ChannelIdRole, QVariant::fromValue(quint64(destination.channelId)));
         item->setData(SearchTextRole, text);
+        item->setData(GuildIdRole, QVariant::fromValue(destination.guildId.isValid() ? quint64(destination.guildId) : DirectMessages));
         item->setFlags(Qt::ItemIsEnabled); // ticked by a click anywhere on the row, below
         item->setCheckState(Qt::Unchecked);
     }
@@ -63,6 +82,7 @@ ForwardPopup::ForwardPopup(const QList<Destination> &destinations, QWidget *pare
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(search, &QLineEdit::textChanged, this, &ForwardPopup::filter);
+    connect(serverFilter, qOverload<int>(&QComboBox::currentIndexChanged), this, &ForwardPopup::filter);
     connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         if (!item->flags().testFlag(Qt::ItemIsEnabled))
             return;
@@ -89,13 +109,16 @@ QString ForwardPopup::message() const
     return messageInput->text().trimmed();
 }
 
-void ForwardPopup::filter(const QString &text)
+void ForwardPopup::filter()
 {
+    const QString text = search->text();
+    const quint64 place = serverFilter->currentData().toULongLong();
     for (int row = 0; row < list->count(); ++row) {
         QListWidgetItem *item = list->item(row);
-        // chosen ones stay in sight while searching for the rest
-        item->setHidden(item->checkState() != Qt::Checked &&
-                        !item->data(SearchTextRole).toString().contains(text, Qt::CaseInsensitive));
+        const bool inPlace = place == AllPlaces || item->data(GuildIdRole).toULongLong() == place;
+        const bool matches = item->data(SearchTextRole).toString().contains(text, Qt::CaseInsensitive);
+        // chosen ones stay in sight while looking for the rest
+        item->setHidden(item->checkState() != Qt::Checked && !(inPlace && matches));
     }
 }
 
