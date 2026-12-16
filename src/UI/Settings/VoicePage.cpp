@@ -188,6 +188,15 @@ VoicePage::VoicePage(QWidget *parent)
         settings.noiseSuppression = enabled;
         settings.saveAndApply();
     });
+
+    auto *automaticGainControl = new QCheckBox(tr("Automatic gain control"), this);
+    automaticGainControl->setToolTip(tr("Evens out how loud you sound to others, like the official client does by default"));
+    automaticGainControl->setChecked(settings.automaticGainControl);
+    form->addRow(automaticGainControl);
+    connect(automaticGainControl, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.automaticGainControl = enabled;
+        settings.saveAndApply();
+    });
 #endif
 
     auto *joinLeaveSounds = new QCheckBox(tr("Play join and leave sounds"), this);

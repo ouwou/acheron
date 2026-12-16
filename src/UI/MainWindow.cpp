@@ -1,5 +1,6 @@
 #include "MainWindow.hpp"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QClipboard>
 #include <QGuiApplication>
@@ -51,6 +52,7 @@
 #include "Discord/Events.hpp"
 #include "TypingIndicator.hpp"
 #include "SlowModeIndicator.hpp"
+#include "WindowPlacement.hpp"
 #include "ConnectionBanner.hpp"
 #include "ChannelTopicLine.hpp"
 #include "TrayIcon.hpp"
@@ -58,6 +60,7 @@
 #include "Dialogs/ChannelTopicPopup.hpp"
 #include "Dialogs/ReactionsPopup.hpp"
 #include "Dialogs/ConfirmPopup.hpp"
+#include "Dialogs/CustomStatusPopup.hpp"
 #include "Dialogs/UserProfilePopup.hpp"
 #include "StreamPreviewPopup.hpp"
 #ifdef ACHERON_HAVE_VIDEO
@@ -239,6 +242,8 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
     chatModel->setRoleColorResolver(
             [this](Snowflake userId, Snowflake guildId) { return resolveRoleColor(userId, guildId); });
 
+    chatModel->setMarkdownRenderer([this](const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) { return renderMarkdown(text, surface, layout); });
+
     chatModel->setMentionResolver([this](const Discord::Message &msg, Snowflake guildId) {
         return currentInstance && currentInstance->chatHighlightsAsMention(msg, guildId);
     });
@@ -273,6 +278,7 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
 
     setupUi();
     setupMenu();
+    setupStatusMenu();
     applyCloseToTray();
 
     qApp->installEventFilter(this);
@@ -551,6 +557,8 @@ void MainWindow::detachInstance(Core::Snowflake accountId)
     disconnect(msgs->reactors(), nullptr, chatView, nullptr);
     disconnect(msgs->pins(), nullptr, this, nullptr);
     disconnect(currentInstance->discord(), &Discord::Client::typingStart, this, nullptr);
+    disconnect(currentInstance->discord(), &Discord::Client::ready, this, &MainWindow::applyMessageTimeFormat);
+    disconnect(currentInstance->discord(), &Discord::Client::settingsChanged, this, &MainWindow::applyMessageTimeFormat);
     disconnect(currentInstance->permissions(), nullptr, this, nullptr);
     disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
     disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
@@ -571,6 +579,17 @@ void MainWindow::detachInstance(Core::Snowflake accountId)
     currentInstance = nullptr;
 }
 
+QString MainWindow::renderMarkdown(const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) const
+{
+    return currentInstance ? currentInstance->messages()->markdownHtml(text, surface, layout) : text.toHtmlEscaped();
+}
+
+void MainWindow::applyMessageTimeFormat()
+{
+    if (currentInstance)
+        chatView->setMessageTimeFormat(Core::MessageTimeFormat::forAccount(currentInstance->discord()->getSettings()));
+}
+
 void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
 {
     if (currentInstance) {
@@ -583,6 +602,8 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
         disconnect(msgs->reactors(), nullptr, chatView, nullptr);
         disconnect(msgs->pins(), nullptr, this, nullptr);
         disconnect(currentInstance->discord(), &Discord::Client::typingStart, this, nullptr);
+        disconnect(currentInstance->discord(), &Discord::Client::ready, this, &MainWindow::applyMessageTimeFormat);
+        disconnect(currentInstance->discord(), &Discord::Client::settingsChanged, this, &MainWindow::applyMessageTimeFormat);
         disconnect(currentInstance->permissions(), nullptr, this, nullptr);
         disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
         disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
@@ -622,6 +643,9 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
             currentInstance->memberList(), &Core::MemberListManager::updateSubscriptionRange);
 
     chatView->setCurrentUserId(currentInstance->accountId());
+    applyMessageTimeFormat();
+    connect(currentInstance->discord(), &Discord::Client::ready, this, &MainWindow::applyMessageTimeFormat);
+    connect(currentInstance->discord(), &Discord::Client::settingsChanged, this, &MainWindow::applyMessageTimeFormat);
     chatView->setEmojiManager(currentInstance->emojis(), currentInstance->accountId());
     chatView->setFavoriteGifs(currentInstance->favoriteGifs());
     connect(currentInstance->favoriteGifs(), &Core::FavoriteGifs::limitReached, this, &MainWindow::showFavoriteGifLimit, Qt::UniqueConnection);
@@ -938,6 +962,8 @@ void MainWindow::openGuildSettings(Snowflake accountId, Snowflake guildId, Guild
     }
     window->openSection(section);
     window->setWindowState(window->windowState() & ~Qt::WindowMinimized);
+    if (!window->isVisible())
+        WindowPlacement::centerOver(window, this);
     window->show();
     window->raise();
     window->activateWindow();
@@ -986,6 +1012,10 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
                                      tr("Could not leave <b>%1</b>.<br>Error: %2")
                                              .arg(guildName.toHtmlEscaped(), error));
             });
+
+    connect(instance->ownStatus(), &Core::OwnStatus::saveFailed, this, [this](const QString &error) {
+        QMessageBox::warning(this, tr("Failed to save status"), tr("Could not save your status.\nError: %1").arg(error));
+    });
 
     connect(instance, &Core::ClientInstance::channelCreated, this,
             [this, instance](const Discord::ChannelCreate &event) {
@@ -1472,6 +1502,7 @@ void MainWindow::setupUi()
     channelToolbar->hide();
 
     chatView = new ChatView(rightSideWidget);
+    chatView->setShowAllTimestamps(QSettings().value("chat/show_all_timestamps", false).toBool());
     chatView->setFont(Core::Theme::Manager::instance().font(Core::Theme::FontRole::Message));
     messageInput = new MessageInput(rightSideWidget);
     memberSearch = new MemberSearch(this);
@@ -1552,6 +1583,7 @@ void MainWindow::setupUi()
         return currentInstance->users()->getAuthorDisplayName(author, guildId);
     });
     forumModel->setRoleColorResolver([this](Snowflake userId, Snowflake guildId) { return resolveRoleColor(userId, guildId); });
+    forumModel->setMarkdownRenderer([this](const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) { return renderMarkdown(text, surface, layout); });
     forumBrowser = new ForumBrowser(rightSideWidget);
     forumBrowser->setModel(forumModel);
     forumBrowser->setVisible(false);
@@ -2955,12 +2987,70 @@ void MainWindow::setupMenu()
     });
 }
 
+void MainWindow::setupStatusMenu()
+{
+    QMenu *statusMenu = menuBar()->addMenu(tr("S&tatus"));
+    auto *statusGroup = new QActionGroup(statusMenu);
+    const std::pair<QString, QString> statuses[] = {
+        { QStringLiteral("online"), tr("&Online") },
+        { QStringLiteral("idle"), tr("&Idle") },
+        { QStringLiteral("dnd"), tr("&Do Not Disturb") },
+        { QStringLiteral("invisible"), tr("In&visible") },
+    };
+    for (const auto &[status, label] : statuses) {
+        QAction *action = statusMenu->addAction(label);
+        action->setCheckable(true);
+        action->setData(status);
+        statusGroup->addAction(action);
+    }
+    connect(statusGroup, &QActionGroup::triggered, this, [this](QAction *action) {
+        if (currentInstance)
+            currentInstance->ownStatus()->setStatus(action->data().toString());
+    });
+
+    statusMenu->addSeparator();
+    QAction *customStatusAction = statusMenu->addAction(tr("Set &Custom Status..."));
+    connect(customStatusAction, &QAction::triggered, this, &MainWindow::openCustomStatusPopup);
+
+    connect(statusMenu, &QMenu::aboutToShow, this, [this, statusGroup, customStatusAction]() {
+        const bool loaded = currentInstance && currentInstance->ownStatus()->isLoaded();
+        const QString current = loaded ? currentInstance->ownStatus()->status() : QString();
+        statusGroup->setEnabled(loaded);
+        for (QAction *action : statusGroup->actions())
+            action->setChecked(action->data().toString() == current);
+        customStatusAction->setEnabled(loaded);
+    });
+}
+
+void MainWindow::openCustomStatusPopup()
+{
+    if (!currentInstance || !currentInstance->ownStatus()->isLoaded())
+        return;
+
+    const Proto::CustomStatus custom = currentInstance->ownStatus()->customStatus().value_or(Proto::CustomStatus());
+    const QString emoji = custom.emojiId ? ":" + custom.emojiName + ":" : custom.emojiName;
+
+    auto *popup = new CustomStatusPopup(custom.text, emoji, this);
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    connect(popup, &QDialog::accepted, this, [this, popup, accountId = currentInstance->accountId()]() {
+        ClientInstance *instance = session->client(accountId);
+        if (!instance || !instance->ownStatus()->isLoaded()) {
+            QMessageBox::warning(this, tr("Failed to save status"), tr("This account is not connected."));
+            return;
+        }
+        instance->ownStatus()->setCustomStatus(popup->text(), popup->keepsEmoji());
+    });
+    popup->open();
+}
+
 void MainWindow::openAccountsWindow()
 {
     if (!accountsWindow) {
         accountsWindow = new AccountsWindow(session, accountsModel, this);
     }
 
+    if (!accountsWindow->isVisible())
+        WindowPlacement::centerOver(accountsWindow, this);
     accountsWindow->show();
     accountsWindow->raise();
     accountsWindow->activateWindow();
@@ -2974,6 +3064,7 @@ void MainWindow::openSettingsWindow()
             setChannelListMode(classic ? ChannelListMode::Classic : ChannelListMode::Tree);
         });
         connect(settingsWindow, &SettingsWindow::channelListIndentChanged, this, &MainWindow::applyChannelIndent);
+        connect(settingsWindow, &SettingsWindow::showAllTimestampsChanged, chatView, &ChatView::setShowAllTimestamps);
         connect(settingsWindow, &SettingsWindow::closeToTrayChanged, this, &MainWindow::applyCloseToTray);
         connect(settingsWindow, &SettingsWindow::animateEmojiChanged, this, [this](bool enabled) {
             chatView->frameAnimator()->setEmojiEnabled(enabled);
@@ -2994,6 +3085,8 @@ void MainWindow::openSettingsWindow()
                 &Core::AnimatedImageCache::setAnimationLimitMiB);
     }
 
+    if (!settingsWindow->isVisible())
+        WindowPlacement::centerOver(settingsWindow, this);
     settingsWindow->show();
     settingsWindow->raise();
     settingsWindow->activateWindow();
@@ -3290,8 +3383,8 @@ void MainWindow::showChannelTopic(Core::ClientInstance *instance, Core::Snowflak
 {
     channelTopicChannelId = channelId;
     const auto channel = instance->getChannel(channelId);
-    const QString singleLineTopic = channel ? channel->topic.valueOr(QString()).simplified() : QString();
-    channelTopicLine->setTopicHtml(singleLineTopic.isEmpty() ? QString() : instance->messages()->channelTopicHtml(singleLineTopic, channelId), instance->accountId());
+    const QString topic = channel ? channel->topic.valueOr(QString()).trimmed() : QString();
+    channelTopicLine->setTopicHtml(instance->messages()->channelTopicHtml(topic, channelId, Core::Markdown::HtmlLayout::OneLine), instance->accountId());
 }
 
 void MainWindow::refreshChannelTopic()

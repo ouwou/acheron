@@ -58,6 +58,12 @@ const std::vector<TokenDescriptor> &registry()
           QColor(247, 163, 0, 20), std::nullopt, true },
         { Token::MentionHighlightBar, "chat.mentionHighlightBar", "Mentioned message bar", "Chat",
           QColor(252, 181, 41), std::nullopt, false },
+        { Token::CodeBg, "chat.codeBg", "Code background", "Chat", QColor(22, 20, 33),
+          std::nullopt, false },
+        { Token::QuoteBar, "chat.quoteBar", "Quote bar", "Chat", QColor(78, 74, 105),
+          std::nullopt, false },
+        { Token::SpoilerBg, "chat.spoilerBg", "Hidden spoiler", "Chat", QColor(91, 88, 118),
+          std::nullopt, false },
 
         // presence
         { Token::StatusOnline, "status.online", "Online", "Presence", QColor(35, 165, 90),

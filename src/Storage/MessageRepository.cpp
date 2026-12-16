@@ -32,9 +32,9 @@ void MessageRepository::saveMessages(const QList<Discord::Message> &messages, QS
     qMsg.prepare(R"(
         INSERT OR REPLACE INTO messages
 		(id, channel_id, author_id, content, timestamp, edited_timestamp, type, flags, embeds, reactions, stickers, deleted,
-		 referenced_message_id, reference_type, reference_channel_id, reference_guild_id, snapshot, context_only, pinned)
+		 referenced_message_id, reference_type, reference_channel_id, reference_guild_id, snapshot, context_only, pinned, webhook_id)
 		VALUES (:id, :channel_id, :author_id, :content, :timestamp, :edited_timestamp, :type, :flags, :embeds, :reactions, :stickers, 0,
-		        :ref_msg_id, :ref_type, :ref_channel_id, :ref_guild_id, :snapshot, 0, :pinned)
+		        :ref_msg_id, :ref_type, :ref_channel_id, :ref_guild_id, :snapshot, 0, :pinned, :webhook_id)
     )");
 
     QSqlQuery qAtt(db);
@@ -60,6 +60,7 @@ void MessageRepository::saveMessages(const QList<Discord::Message> &messages, QS
         qMsg.bindValue(":reactions", message.reactionsJson.isEmpty() ? QVariant() : message.reactionsJson);
         qMsg.bindValue(":stickers", message.stickersJson.isEmpty() ? QVariant() : message.stickersJson);
         qMsg.bindValue(":pinned", message.isPinned());
+        qMsg.bindValue(":webhook_id", message.webhookId.hasValue() ? QVariant(static_cast<qint64>(message.webhookId.get())) : QVariant());
 
         if (message.referencedMessage) {
             qMsg.bindValue(":ref_msg_id", static_cast<qint64>(message.referencedMessage->id.get()));
@@ -112,9 +113,9 @@ void MessageRepository::saveMessages(const QList<Discord::Message> &messages, QS
         qRef.prepare(R"(
             INSERT OR IGNORE INTO messages
             (id, channel_id, author_id, content, timestamp, edited_timestamp, type, flags, embeds, stickers, deleted,
-             reference_type, snapshot, context_only)
+             reference_type, snapshot, webhook_id, context_only)
             VALUES (:id, :channel_id, :author_id, :content, :timestamp, :edited_timestamp, :type, :flags, :embeds, :stickers, 0,
-                    :ref_type, :snapshot, 1)
+                    :ref_type, :snapshot, :webhook_id, 1)
         )");
 
         for (const auto &ref : referencedMessages) {
@@ -133,6 +134,7 @@ void MessageRepository::saveMessages(const QList<Discord::Message> &messages, QS
                                                 ? QVariant(static_cast<int>(ref.messageReference->type.get()))
                                                 : QVariant());
             qRef.bindValue(":snapshot", ref.snapshotJson.isEmpty() ? QVariant() : ref.snapshotJson);
+            qRef.bindValue(":webhook_id", ref.webhookId.hasValue() ? QVariant(static_cast<qint64>(ref.webhookId.get())) : QVariant());
 
             execLogged(qRef, "MessageRepository: Save referenced message");
 
@@ -214,7 +216,7 @@ std::optional<Discord::Message> MessageRepository::getMessage(Core::Snowflake me
 			   rm.id, rm.channel_id, rm.author_id, rm.content, rm.timestamp, rm.edited_timestamp, rm.type, rm.flags, rm.embeds,
 			   ru.id, ru.username, ru.global_name, ru.avatar, ru.bot,
 			   m.reference_type, m.reference_channel_id, m.reference_guild_id, m.snapshot, rm.reference_type, rm.snapshot,
-			   m.stickers, rm.stickers, m.pinned
+			   m.stickers, rm.stickers, m.pinned, m.webhook_id, rm.webhook_id
 		FROM messages m
 		INNER JOIN users u ON m.author_id = u.id
 		LEFT JOIN messages rm ON m.referenced_message_id = rm.id
@@ -244,7 +246,7 @@ QList<Discord::Message> MessageRepository::getMessagesInRange(Core::Snowflake ch
 			   rm.id, rm.channel_id, rm.author_id, rm.content, rm.timestamp, rm.edited_timestamp, rm.type, rm.flags, rm.embeds,
 			   ru.id, ru.username, ru.global_name, ru.avatar, ru.bot,
 			   m.reference_type, m.reference_channel_id, m.reference_guild_id, m.snapshot, rm.reference_type, rm.snapshot,
-			   m.stickers, rm.stickers, m.pinned
+			   m.stickers, rm.stickers, m.pinned, m.webhook_id, rm.webhook_id
 		FROM messages m
 		INNER JOIN users u ON m.author_id = u.id
 		LEFT JOIN messages rm ON m.referenced_message_id = rm.id
@@ -314,6 +316,7 @@ Discord::Message MessageRepository::readMessageFromQuery(const QSqlQuery &q)
     // Columns 30-35: m.reference_type, m.reference_channel_id, m.reference_guild_id, m.snapshot, rm.reference_type, rm.snapshot
     // Columns 36-37: m.stickers, rm.stickers
     // Column 38: m.pinned
+    // Columns 39-40: m.webhook_id, rm.webhook_id
 
     Discord::Message message;
     message.id = static_cast<Core::Snowflake>(q.value(0).toLongLong());
@@ -328,6 +331,8 @@ Discord::Message MessageRepository::readMessageFromQuery(const QSqlQuery &q)
     readReactions(message, q.value(9).toString());
     readStickers(message, q.value(36).toString());
     message.pinned = q.value(38).toBool();
+    if (!q.value(39).isNull())
+        message.webhookId = static_cast<Core::Snowflake>(q.value(39).toLongLong());
 
     message.author->id = static_cast<Core::Snowflake>(q.value(10).toLongLong());
     message.author->username = q.value(11).toString();
@@ -362,6 +367,8 @@ Discord::Message MessageRepository::readMessageFromQuery(const QSqlQuery &q)
             refMsg->editedTimestamp = q.value(21).toDateTime();
             refMsg->type = static_cast<Discord::MessageType>(q.value(22).toLongLong());
             refMsg->flags = static_cast<Discord::MessageFlags>(static_cast<int>(q.value(23).toLongLong()));
+            if (!q.value(40).isNull())
+                refMsg->webhookId = static_cast<Core::Snowflake>(q.value(40).toLongLong());
 
             readEmbeds(*refMsg, q.value(24).toString());
             readStickers(*refMsg, q.value(37).toString());

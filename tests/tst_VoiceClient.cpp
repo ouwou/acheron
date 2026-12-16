@@ -170,6 +170,20 @@ public:
         socket->write(frame);
     }
 
+    void sendBinary(quint16 sequence, int opcode, const QByteArray &payload)
+    {
+        QByteArray body;
+        body.append(char(sequence >> 8));
+        body.append(char(sequence & 0xFF));
+        body.append(char(opcode));
+        body.append(payload);
+        QByteArray frame;
+        frame.append(char(0x82));
+        frame.append(char(body.size()));
+        frame.append(body);
+        socket->write(frame);
+    }
+
     void closeWith(quint16 code)
     {
         QByteArray frame = QByteArray::fromHex("8802");
@@ -257,6 +271,7 @@ public:
     QJsonArray readyStreams;
     QString videoCodec = QStringLiteral("VP8");
     int daveProtocolVersion = 0;
+    QList<int> closeCodes;
     bool dropOnIdentify = false;
 
     QList<RtpSeen> rtp;
@@ -328,6 +343,8 @@ private:
             constexpr int TEXT = 1;
             constexpr int CLOSE = 8;
             if (opcode == CLOSE) {
+                if (body.size() >= 2)
+                    closeCodes.append(qFromBigEndian<quint16>(reinterpret_cast<const uint8_t *>(body.constData())));
                 socket->write(QByteArray::fromHex("8800"));
                 socket->disconnectFromHost();
                 return;
@@ -566,7 +583,8 @@ struct Call
         StreamWithSound,
     };
 
-    explicit Call(Sends sends = Sends::Nothing, Kind kind = Kind::Voice, const Core::ProxyConfig &proxy = {})
+    // most tests run in a stage, the only call allowed to start without end-to-end encryption
+    explicit Call(Sends sends = Sends::Nothing, Kind kind = Kind::Voice, const Core::ProxyConfig &proxy = {}, bool stage = true)
     {
         const bool sendsVideo = sends == Sends::Video;
         ConnectionParams params;
@@ -578,6 +596,7 @@ struct Call
         params.channelId = Core::Snowflake(2);
         params.userId = Core::Snowflake(3);
         params.sessionId = QStringLiteral("session");
+        params.stage = stage;
         params.video = true;
         if (kind == Kind::Voice || kind == Kind::VoiceWithSecondLayer)
             params.streams = cameraStreams(kind == Kind::VoiceWithSecondLayer);
@@ -720,6 +739,14 @@ private slots:
     void encodersFoundBeforeTheProtocolIsChosenNeedNoUpdate();
     void aCodecWithdrawnWhileInUseSendsNothingUntilAnotherIsNamed();
     void noVideoGoesOutWhileEndToEndKeysAreMissing();
+    void aCallOutsideAStageMayNotStartUnencrypted();
+    void aDowngradeIsRefusedAndTheCallJoinedAgain_data();
+    void aDowngradeIsRefusedAndTheCallJoinedAgain();
+    void anInvalidDaveMessageEndsTheConnection_data();
+    void anInvalidDaveMessageEndsTheConnection();
+    void aCommitOrWelcomeWithoutItsTransitionIsInvalid();
+    void readyIsSaidForEveryTransitionButTheFirst();
+    void binaryMessagesAreAcknowledgedInTheHeartbeat();
     void onlyACommitThatGivesSomeoneAKeyWantsAKeyframe();
 
     void sharedSoundIsAnnouncedOnceAndMarkedAtEveryRun();
@@ -1619,7 +1646,7 @@ void TestVoiceClient::onlyACommitThatGivesSomeoneAKeyWantsAKeyframe()
 
 void TestVoiceClient::noVideoGoesOutWhileEndToEndKeysAreMissing()
 {
-    Call call(Call::Sends::Video);
+    Call call(Call::Sends::Video, Call::Kind::Voice, {}, false);
     call.server.daveProtocolVersion = 1;
     QTRY_VERIFY(call.isUp());
     QSignalSpy keyframes(call.client.get(), &VoiceClient::videoKeyframeRequested);
@@ -1632,23 +1659,118 @@ void TestVoiceClient::noVideoGoesOutWhileEndToEndKeysAreMissing()
     QVERIFY(!call.client->isDaveEnabled());
     QVERIFY(call.server.rtp.isEmpty());
     QCOMPARE(keyframes.count(), 0);
+}
+
+void TestVoiceClient::aCallOutsideAStageMayNotStartUnencrypted()
+{
+    Call call(Call::Sends::Nothing, Call::Kind::Voice, {}, false);
+    QSignalSpy connected(call.client.get(), &VoiceClient::connected);
+
+    QTRY_COMPARE(call.server.closeCodes, QList<int>{ 4804 });
+    QTRY_COMPARE_WITH_TIMEOUT(call.server.received(0).size(), 2, 15000);
+    QVERIFY(call.server.received(7).isEmpty());
+    QVERIFY(!call.isUp());
+    QCOMPARE(connected.count(), 0);
+}
+
+void TestVoiceClient::aDowngradeIsRefusedAndTheCallJoinedAgain_data()
+{
+    QTest::addColumn<int>("opcode");
+    QTest::addColumn<QJsonObject>("data");
+    QTest::newRow("transition") << 21 << QJsonObject{ { "protocol_version", 0 }, { "transition_id", 5 } };
+    QTest::newRow("epoch") << 24 << QJsonObject{ { "protocol_version", 0 }, { "epoch", 1 } };
+}
+
+void TestVoiceClient::aDowngradeIsRefusedAndTheCallJoinedAgain()
+{
+    QFETCH(int, opcode);
+    QFETCH(QJsonObject, data);
+
+    Call call(Call::Sends::Nothing, Call::Kind::Voice, {}, false);
+    call.server.daveProtocolVersion = 1;
+    QTRY_VERIFY(call.isUp());
+    QSignalSpy connected(call.client.get(), &VoiceClient::connected);
+
+    call.server.send(opcode, data);
+    QTRY_COMPARE(call.server.closeCodes, QList<int>{ 4804 });
+    QVERIFY(call.server.received(23).isEmpty());
+
+    QTRY_COMPARE_WITH_TIMEOUT(call.server.received(0).size(), 2, 15000);
+    QVERIFY(call.server.received(7).isEmpty());
+    QTRY_VERIFY(call.isUp());
+    QCOMPARE(connected.count(), 0);
+}
+
+void TestVoiceClient::anInvalidDaveMessageEndsTheConnection_data()
+{
+    QTest::addColumn<int>("opcode");
+    QTest::addColumn<QJsonObject>("data");
+    QTest::newRow("transition id not a number") << 22 << QJsonObject{ { "transition_id", "5" } };
+    QTest::newRow("transition id past 16 bits") << 22 << QJsonObject{ { "transition_id", 65536 } };
+    QTest::newRow("version missing") << 21 << QJsonObject{ { "transition_id", 5 } };
+    QTest::newRow("negative epoch") << 24 << QJsonObject{ { "protocol_version", 1 }, { "epoch", -1 } };
+    QTest::newRow("fractional epoch") << 24 << QJsonObject{ { "protocol_version", 1 }, { "epoch", 1.5 } };
+}
+
+void TestVoiceClient::anInvalidDaveMessageEndsTheConnection()
+{
+    QFETCH(int, opcode);
+    QFETCH(QJsonObject, data);
+
+    Call call;
+    QTRY_VERIFY(call.isUp());
+    call.server.send(opcode, data);
+    QTRY_COMPARE(call.server.closeCodes, QList<int>{ 4805 });
+    QTRY_COMPARE_WITH_TIMEOUT(call.server.received(0).size(), 2, 15000);
+}
+
+void TestVoiceClient::aCommitOrWelcomeWithoutItsTransitionIsInvalid()
+{
+    Call call(Call::Sends::Nothing, Call::Kind::Voice, {}, false);
+    call.server.daveProtocolVersion = 1;
+    QTRY_VERIFY(call.isUp());
+
+    constexpr int DAVE_MLS_ANNOUNCE_COMMIT_TRANSITION = 29;
+    call.server.sendBinary(1, DAVE_MLS_ANNOUNCE_COMMIT_TRANSITION, QByteArray(1, char(0)));
+    QTRY_COMPARE(call.server.closeCodes, QList<int>{ 4805 });
+}
+
+void TestVoiceClient::readyIsSaidForEveryTransitionButTheFirst()
+{
+    Call call(Call::Sends::Nothing, Call::Kind::Voice, {}, false);
+    call.server.daveProtocolVersion = 1;
+    QTRY_VERIFY(call.isUp());
 
     constexpr int DAVE_PREPARE_TRANSITION = 21;
     constexpr int DAVE_EXECUTE_TRANSITION = 22;
-    call.server.send(DAVE_PREPARE_TRANSITION, QJsonObject{ { "protocol_version", 0 }, { "transition_id", 5 } });
+    constexpr int DAVE_READY_FOR_TRANSITION = 23;
+    call.server.send(DAVE_PREPARE_TRANSITION, QJsonObject{ { "protocol_version", 1 }, { "transition_id", 0 } });
+    call.server.send(DAVE_PREPARE_TRANSITION, QJsonObject{ { "protocol_version", 1 }, { "transition_id", 5 } });
+    // an id never prepared is ignored, not an error
+    call.server.send(DAVE_EXECUTE_TRANSITION, QJsonObject{ { "transition_id", 9 } });
     call.server.send(DAVE_EXECUTE_TRANSITION, QJsonObject{ { "transition_id", 5 } });
-    QTRY_COMPARE(keyframes.count(), 1);
 
-    call.client->sendVideoFrame(videoFrame(3000, false, 6000));
-    const EncodedVideoFrame keyframe = videoFrame(3000, true, 9000);
-    call.client->sendVideoFrame(keyframe);
-    call.client->sendVideoFrame(videoFrame(100, false, 12000));
-    QTRY_COMPARE(call.server.rtp.size(), 4);
-    for (int i = 0; i < 3; i++)
-        QCOMPARE(call.server.rtp[i].header.timestamp, 9000u);
-    QCOMPARE(call.server.rtp[3].header.timestamp, 12000u);
-    call.server.rtp.removeLast();
-    QCOMPARE(call.reassembled(VideoCodec::VP8, OWN_VIDEO_SSRC), keyframe.data);
+    QTRY_COMPARE(call.server.received(DAVE_READY_FOR_TRANSITION).size(), 1);
+    QCOMPARE(call.server.received(DAVE_READY_FOR_TRANSITION)[0]["transition_id"].toInt(), 5);
+    QTest::qWait(200);
+    QCOMPARE(call.server.received(DAVE_READY_FOR_TRANSITION).size(), 1);
+    QVERIFY(call.server.closeCodes.isEmpty());
+    QVERIFY(call.isUp());
+}
+
+void TestVoiceClient::binaryMessagesAreAcknowledgedInTheHeartbeat()
+{
+    Call call;
+    QTRY_VERIFY(call.isUp());
+
+    constexpr int UNKNOWN_BINARY_OPCODE = 99;
+    call.server.sendBinary(42, UNKNOWN_BINARY_OPCODE, QByteArray());
+    const auto acknowledged = [&call] {
+        const QList<QJsonObject> heartbeats = call.server.received(3);
+        return !heartbeats.isEmpty() && heartbeats.last()["seq_ack"].toInt() == 42;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(acknowledged(), 12000);
+    QVERIFY(call.server.closeCodes.isEmpty());
 }
 
 void TestVoiceClient::sharedSoundIsAnnouncedOnceAndMarkedAtEveryRun()
@@ -1781,6 +1903,7 @@ Core::StreamConnection::Failure failureOf(const QSignalSpy &failed)
 void TestVoiceClient::aStreamConnectionIsMadeWhereTheGatewaySays()
 {
     FakeVoiceServer server;
+    server.daveProtocolVersion = 1;
     const auto rtc = streamConnection();
     QSignalSpy opened(rtc.get(), &Core::StreamConnection::opened);
     QSignalSpy connected(rtc.get(), &Core::StreamConnection::connected);
@@ -1805,6 +1928,7 @@ void TestVoiceClient::aStreamConnectionIsMadeWhereTheGatewaySays()
 void TestVoiceClient::aDroppedStreamConnectionIsMadeAgainAfterAPing()
 {
     FakeVoiceServer server;
+    server.daveProtocolVersion = 1;
     const auto rtc = streamConnection();
     QSignalSpy connected(rtc.get(), &Core::StreamConnection::connected);
     QSignalSpy reconnecting(rtc.get(), &Core::StreamConnection::reconnecting);
@@ -1831,6 +1955,7 @@ void TestVoiceClient::aDroppedStreamConnectionIsMadeAgainAfterAPing()
 void TestVoiceClient::aStreamConnectionDroppingEveryTimeIsGivenUpOn()
 {
     FakeVoiceServer server;
+    server.daveProtocolVersion = 1;
     const auto rtc = streamConnection();
     QSignalSpy opened(rtc.get(), &Core::StreamConnection::opened);
     QSignalSpy failed(rtc.get(), &Core::StreamConnection::failed);
@@ -1851,6 +1976,8 @@ void TestVoiceClient::aStreamThatMovesIsFollowed()
 {
     FakeVoiceServer first;
     FakeVoiceServer second;
+    first.daveProtocolVersion = 1;
+    second.daveProtocolVersion = 1;
     const auto rtc = streamConnection();
     QSignalSpy connected(rtc.get(), &Core::StreamConnection::connected);
     QSignalSpy reconnecting(rtc.get(), &Core::StreamConnection::reconnecting);
@@ -1886,6 +2013,7 @@ void TestVoiceClient::aStreamConnectionNotUpInTimeFails()
 void TestVoiceClient::aStreamConnectionRefusesAProxyThatCannotCarryIt()
 {
     FakeVoiceServer server;
+    server.daveProtocolVersion = 1;
     Core::ProxyConfig http;
     http.type = Core::ProxyConfig::Type::Http;
     http.host = QStringLiteral("127.0.0.1");

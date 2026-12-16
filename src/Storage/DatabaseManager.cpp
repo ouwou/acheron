@@ -223,6 +223,7 @@ void DatabaseManager::setupCacheTables(const QString &connName)
 	        "snapshot" TEXT,
 	        "context_only" INTEGER NOT NULL DEFAULT 0,
 	        "pinned" INTEGER NOT NULL DEFAULT 0,
+	        "webhook_id" INTEGER,
 	        PRIMARY KEY("id")
         );
     )");
