@@ -71,7 +71,7 @@ public:
     explicit MainWindow(Core::Session *session, QWidget *parent = nullptr);
     ~MainWindow() override;
 
-    void showFromTray();
+    void bringToFront();
 
 protected:
     void closeEvent(QCloseEvent *event) override;

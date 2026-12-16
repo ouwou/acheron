@@ -126,7 +126,7 @@ int main(int argc, char *argv[])
         Core::Session session;
         UI::MainWindow window(&session);
         window.show();
-        QObject::connect(&instance, &Core::SingleInstance::showRequested, &window, &UI::MainWindow::showFromTray);
+        QObject::connect(&instance, &Core::SingleInstance::showRequested, &window, &UI::MainWindow::bringToFront);
 
         session.autoConnectAccounts();
 

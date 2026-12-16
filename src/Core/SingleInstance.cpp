@@ -1,5 +1,7 @@
 #include "SingleInstance.hpp"
 
+#include "Core/Logging.hpp"
+
 #include <QCryptographicHash>
 #include <QDir>
 #include <QLocalServer>
@@ -16,6 +18,7 @@ namespace Core {
 
 namespace {
 
+constexpr int LockWaitMs = 100;
 constexpr int ConnectAttempts = 20;
 constexpr int ConnectWaitMs = 100;
 
@@ -44,7 +47,7 @@ SingleInstance::SingleInstance(QObject *parent)
 
 bool SingleInstance::claimOrShowRunning()
 {
-    if (lock.tryLock(ConnectWaitMs)) {
+    if (lock.tryLock(LockWaitMs)) {
         listen();
         return true;
     }
@@ -59,11 +62,12 @@ void SingleInstance::listen()
     server->setSocketOptions(QLocalServer::UserAccessOption);
     connect(server, &QLocalServer::newConnection, this, [this]() {
         while (QLocalSocket *socket = server->nextPendingConnection()) {
-            connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+            socket->deleteLater();
             emit showRequested();
         }
     });
-    server->listen(serverName);
+    if (!server->listen(serverName))
+        qCWarning(LogCore) << "Can't listen for later launches:" << server->errorString();
 }
 
 void SingleInstance::askRunningToShow()
