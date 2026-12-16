@@ -17,6 +17,7 @@ set(PROJECT_SOURCES
     src/Core/Streams/StreamManager.cpp
     src/Core/Streams/StreamPreviews.cpp
     src/Core/ImageManager.cpp
+    src/Core/BadDomains.cpp
     src/Core/AnimatedImageCache.cpp
     src/Core/ApngDecoder.cpp
     src/Core/LottieDecoder.cpp
