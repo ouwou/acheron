@@ -107,6 +107,10 @@ QVariant ServerRailModel::data(const QModelIndex &index, int role) const
         return e.unreadSrcIndex.isValid()
                        ? e.unreadSrcIndex.data(ChannelTreeModel::MentionCountRole)
                        : QVariant(0);
+    case VoiceActivityRole:
+        return e.kind == Kind::Server && e.srcIndex.isValid()
+                       ? e.srcIndex.data(ChannelTreeModel::GuildVoiceActivityRole)
+                       : QVariant(0);
     case IsMutedRole:
         return e.unreadSrcIndex.isValid()
                        ? e.unreadSrcIndex.data(ChannelTreeModel::IsMutedRole)

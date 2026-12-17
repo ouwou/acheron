@@ -48,6 +48,7 @@ public:
         FolderColorRole,
         InFolderGroupRole, // true for expanded folder and its child guilds for painting purposes
         OwnerIdRole,
+        VoiceActivityRole, // a ChannelTreeModel::VoiceActivity, for servers
     };
 
     ServerRailModel(Core::Session *session, ChannelTreeModel *source, QObject *parent = nullptr);

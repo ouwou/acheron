@@ -187,6 +187,8 @@ QVariant ChannelTreeModel::data(const QModelIndex &index, int role) const
         return node->collapsed;
     if (role == VoiceParticipantCountRole)
         return node->voiceParticipantCount;
+    if (role == GuildVoiceActivityRole)
+        return node->type == ChannelNode::Type::Server ? static_cast<int>(guildVoiceActivity(node)) : 0;
     if (role == UserLimitRole)
         return node->userLimit;
     if (role == IconHashRole)
@@ -1841,6 +1843,45 @@ void ChannelTreeModel::updateVoiceCount(Snowflake channelId, int count, Snowflak
     QModelIndex idx = indexForNode(channelNode);
     if (idx.isValid())
         emit dataChanged(idx, idx, { VoiceParticipantCountRole });
+    guildVoiceActivityMayHaveChanged(channelNode);
+}
+
+// someone in one of the server's voice channels, and whether any of them is streaming
+ChannelTreeModel::VoiceActivity ChannelTreeModel::guildVoiceActivity(ChannelNode *guildNode) const
+{
+    VoiceActivity activity = VoiceActivity::None;
+    std::function<void(ChannelNode *)> visit = [&](ChannelNode *node) {
+        for (const auto &child : node->children) {
+            ChannelNode *channel = child.get();
+            if (channel->type == ChannelNode::Type::VoiceChannel) {
+                if (channel->voiceParticipantCount > 0 && activity == VoiceActivity::None)
+                    activity = VoiceActivity::Voice;
+                for (const auto &participant : channel->children) {
+                    if (participant->type == ChannelNode::Type::VoiceParticipant &&
+                        data(indexForNode(participant.get()), IsVoiceLiveRole).toBool()) {
+                        activity = VoiceActivity::Live;
+                        return;
+                    }
+                }
+            } else if (channel->type == ChannelNode::Type::Category) {
+                visit(channel);
+            }
+            if (activity == VoiceActivity::Live)
+                return;
+        }
+    };
+    visit(guildNode);
+    return activity;
+}
+
+void ChannelTreeModel::guildVoiceActivityMayHaveChanged(ChannelNode *channelNode)
+{
+    ChannelNode *guildNode = findGuildNode(channelNode);
+    if (!guildNode)
+        return;
+    const QModelIndex idx = indexForNode(guildNode);
+    if (idx.isValid())
+        emit dataChanged(idx, idx, { GuildVoiceActivityRole });
 }
 
 void ChannelTreeModel::updateVoiceParticipant(Snowflake channelId, Snowflake userId, bool joined,
@@ -1951,6 +1992,7 @@ void ChannelTreeModel::updateVoiceParticipantState(Snowflake channelId, Snowflak
             QModelIndex idx = indexForNode(child.get());
             if (idx.isValid())
                 emit dataChanged(idx, idx, { IsVoiceMutedRole, IsVoiceDeafenedRole, IsVoiceVideoRole, IsVoiceLiveRole });
+            guildVoiceActivityMayHaveChanged(channelNode); // started or stopped streaming
             return;
         }
     }
