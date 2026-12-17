@@ -4,6 +4,7 @@
 #include <QHash>
 #include <QObject>
 #include <QSet>
+#include <QString>
 
 #include <opus.h>
 
@@ -29,6 +30,10 @@ struct VoiceSettings
     int opusSignalType = OPUS_SIGNAL_VOICE;
     bool opusFec = true;
     int opusPacketLossPercent = 0;
+    // in QKeySequence::PortableText; empty turns the hotkey off
+    QString muteHotkey = QStringLiteral("Ctrl+Shift+M");
+    QString deafenHotkey = QStringLiteral("Ctrl+Shift+D");
+    bool globalHotkeys = true; // also while another program has focus
     bool joinLeaveSounds = true;
 
     [[nodiscard]] static VoiceSettings load();

@@ -37,6 +37,7 @@ protected:
 
 private:
     void fillDevices();
+    void addHotkeySettings(QFormLayout *form);
     void setTesting(bool testing);
     void onTestCaptured(const QByteArray &pcm);
     void addSoundRow(QFormLayout *form, QWidget *parent, Core::Audio::Sound sound);
