@@ -1,6 +1,8 @@
 #include "ServerRailDelegate.hpp"
 
 #include "ServerRailModel.hpp"
+#include "ChannelTreeModel.hpp"
+#include "Core/Theme/Icons.hpp"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -136,6 +138,26 @@ void drawMentionBadge(QPainter *painter, const QStyleOptionViewItem &option, con
     painter->drawText(badge, Qt::AlignCenter, text);
 }
 
+// people in one of the server's voice channels: a speaker in the icon's top corner, or a screen when
+// someone is streaming, like the official client
+void drawVoiceActivityBadge(QPainter *painter, const QStyleOptionViewItem &option, const QRect &iconRect, bool live)
+{
+    constexpr int size = 18;
+    const QRect badge(iconRect.right() - size + 6, iconRect.top() - 6, size, size);
+
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(option.palette.base().color());
+    painter->drawEllipse(badge.adjusted(-2, -2, 2, 2));
+    painter->setBrush(QColor(0x11, 0x12, 0x14));
+    painter->drawEllipse(badge);
+
+    constexpr int glyph = 12;
+    const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+    const QPixmap pm = Core::Theme::Icons::pixmap(live ? Core::Theme::Icons::Name::Monitor : Core::Theme::Icons::Name::VolumeOn,
+                                                  glyph, Qt::white, dpr);
+    painter->drawPixmap(QRect(badge.center().x() - glyph / 2 + 1, badge.center().y() - glyph / 2 + 1, glyph, glyph), pm);
+}
+
 void fillGroupBackground(QPainter *painter, const QRectF &rect, const QColor &color, bool roundTop, bool roundBottom, qreal radius)
 {
     const qreal r = radius;
@@ -257,6 +279,10 @@ void ServerRailDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
             drawMonogram(painter, iconRect, initialsFor(name), bg, radius);
         }
     }
+
+    const auto voice = static_cast<ChannelTreeModel::VoiceActivity>(index.data(ServerRailModel::VoiceActivityRole).toInt());
+    if (voice != ChannelTreeModel::VoiceActivity::None)
+        drawVoiceActivityBadge(painter, option, iconRect, voice == ChannelTreeModel::VoiceActivity::Live);
 
     if (mentions > 0)
         drawMentionBadge(painter, option, iconRect, mentions);
