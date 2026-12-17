@@ -2,7 +2,6 @@
 
 #include "ServerRailModel.hpp"
 #include "ChannelTreeModel.hpp"
-#include "Core/Theme/Icons.hpp"
 
 #include <QPainter>
 #include <QPainterPath>
@@ -139,23 +138,46 @@ void drawMentionBadge(QPainter *painter, const QStyleOptionViewItem &option, con
 }
 
 // people in one of the server's voice channels: a speaker in the icon's top corner, or a screen when
-// someone is streaming, like the official client
+// someone is streaming, like the official client; drawn as shapes so it stays sharp at any scale
 void drawVoiceActivityBadge(QPainter *painter, const QStyleOptionViewItem &option, const QRect &iconRect, bool live)
 {
-    constexpr int size = 18;
-    const QRect badge(iconRect.right() - size + 6, iconRect.top() - 6, size, size);
+    constexpr qreal size = 18.0;
+    const QRectF badge(iconRect.right() + 1 - size + 6, iconRect.top() - 6, size, size);
+    const QPointF c = badge.center();
 
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(Qt::NoPen);
     painter->setBrush(option.palette.base().color());
     painter->drawEllipse(badge.adjusted(-2, -2, 2, 2));
     painter->setBrush(QColor(0x11, 0x12, 0x14));
     painter->drawEllipse(badge);
 
-    constexpr int glyph = 12;
-    const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
-    const QPixmap pm = Core::Theme::Icons::pixmap(live ? Core::Theme::Icons::Name::Monitor : Core::Theme::Icons::Name::VolumeOn,
-                                                  glyph, Qt::white, dpr);
-    painter->drawPixmap(QRect(badge.center().x() - glyph / 2 + 1, badge.center().y() - glyph / 2 + 1, glyph, glyph), pm);
+    painter->setBrush(Qt::white);
+    if (live) {
+        // a screen on a stand
+        painter->drawRoundedRect(QRectF(c.x() - 5.0, c.y() - 4.5, 10.0, 7.0), 1.2, 1.2);
+        painter->drawRect(QRectF(c.x() - 0.75, c.y() + 2.5, 1.5, 1.5));
+        painter->drawRoundedRect(QRectF(c.x() - 2.75, c.y() + 3.75, 5.5, 1.25), 0.6, 0.6);
+    } else {
+        // a speaker with two sound waves
+        const qreal x = c.x() - 6.25;
+        QPainterPath speaker;
+        speaker.moveTo(x, c.y() - 1.75);
+        speaker.lineTo(x + 2.25, c.y() - 1.75);
+        speaker.lineTo(x + 5.0, c.y() - 4.5);
+        speaker.lineTo(x + 5.0, c.y() + 4.5);
+        speaker.lineTo(x + 2.25, c.y() + 1.75);
+        speaker.lineTo(x, c.y() + 1.75);
+        speaker.closeSubpath();
+        painter->drawPath(speaker);
+
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(Qt::white, 1.3, Qt::SolidLine, Qt::RoundCap));
+        painter->drawArc(QRectF(x + 3.5, c.y() - 2.5, 5.0, 5.0), -50 * 16, 100 * 16);
+        painter->drawArc(QRectF(x + 3.5, c.y() - 4.75, 9.5, 9.5), -50 * 16, 100 * 16);
+    }
+    painter->restore();
 }
 
 void fillGroupBackground(QPainter *painter, const QRectF &rect, const QColor &color, bool roundTop, bool roundBottom, qreal radius)
