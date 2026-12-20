@@ -381,10 +381,16 @@ QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout)
     return mediaOnly ? layout.imagesRect : layout.embedRect;
 }
 
-QRect embedRemoveRect(const QRect &embedRect)
+QList<QRect> embedRemoveRects(const QList<EmbedData> &embeds, const QList<EmbedLayout> &layouts)
 {
     const int size = 20;
-    return QRect(embedRect.right() - size - 4, embedRect.top() + 4, size, size);
+    QList<QRect> rects;
+    for (int i = 0; i < layouts.size() && i < embeds.size(); ++i) {
+        const QRect embedRect = embedShownRect(embeds[i], layouts[i]);
+        if (!embedRect.isNull())
+            rects.append(QRect(embedRect.right() - size - 4, embedRect.top() + 4, size, size));
+    }
+    return rects;
 }
 
 static QSize embedVideoDisplaySize(const EmbedData &embed)

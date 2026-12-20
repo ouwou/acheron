@@ -231,6 +231,7 @@ private:
     FrameAnimator *animator = nullptr;
     GifPlayback *gifs = nullptr;
     bool pressedGifStar = false;
+    bool pressedEmbedRemove = false;
     Core::ImageManager *imageManager = nullptr;
     QPointer<Core::EmojiManager> emojis;
 
