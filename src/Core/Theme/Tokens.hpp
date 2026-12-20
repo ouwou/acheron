@@ -40,6 +40,9 @@ enum class Token {
     MentionBg,
     MentionHighlightBg,
     MentionHighlightBar,
+    CodeBg,
+    QuoteBar,
+    SpoilerBg,
     // presence
     StatusOnline,
     StatusIdle,

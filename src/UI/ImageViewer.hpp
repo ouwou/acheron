@@ -23,6 +23,7 @@ public:
     void showImage(const QUrl &proxyUrl, const QPixmap &preview);
 
 protected:
+    void showEvent(QShowEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

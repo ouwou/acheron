@@ -7,6 +7,7 @@
 #include <Core/Snowflake.hpp>
 #include <optional>
 
+#include "Core/Markdown/Parser.hpp"
 #include "Core/MessageReactors.hpp"
 #include "Emoji/ExpressionPicker.hpp"
 #include "Input/MessageInput.hpp"
@@ -70,6 +71,8 @@ public:
     explicit MainWindow(Core::Session *session, QWidget *parent = nullptr);
     ~MainWindow() override;
 
+    void bringToFront();
+
 protected:
     void closeEvent(QCloseEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *event) override;
@@ -86,6 +89,8 @@ private slots:
 
 private:
     void switchActiveInstance(Core::ClientInstance *instance);
+    [[nodiscard]] QString renderMarkdown(const QString &text, const Core::Markdown::ParseState &surface, Core::Markdown::HtmlLayout layout) const;
+    void applyMessageTimeFormat();
     void detachInstance(Core::Snowflake accountId);
     void setupPermanentConnections(Core::ClientInstance *instance);
     void switchToTabEntry(const TabEntry &entry);
@@ -159,6 +164,8 @@ private:
 private:
     void setupUi();
     void setupMenu();
+    void setupStatusMenu();
+    void openCustomStatusPopup();
 
     [[nodiscard]] TabEntry makeTabEntry(ChannelNode *node, ChannelNode *accountNode) const;
 
@@ -282,7 +289,6 @@ private slots:
     void openAccountsWindow();
     void openSettingsWindow();
     void applyCloseToTray();
-    void showFromTray();
     void quitFromTray();
 
 private:

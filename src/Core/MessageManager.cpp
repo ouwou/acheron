@@ -14,6 +14,7 @@
 #include "Discord/Client.hpp"
 #include "Emoji/EmojiManager.hpp"
 #include "Markdown/Parser.hpp"
+#include "Markdown/Surfaces.hpp"
 #include "Logging.hpp"
 #include "UserManager.hpp"
 
@@ -55,7 +56,7 @@ static QString resolveUserJoinMessage(const Discord::Message &msg, const QString
     }
 }
 
-static QString resolveSystemMessageContent(const Discord::Message &msg, const std::function<QString()> &authorName)
+static std::optional<QString> systemMessageText(const Discord::Message &msg, const std::function<QString()> &authorName)
 {
     switch (static_cast<Discord::MessageType>(msg.type.get())) {
     case Discord::MessageType::CALL:
@@ -63,7 +64,7 @@ static QString resolveSystemMessageContent(const Discord::Message &msg, const st
     case Discord::MessageType::USER_JOIN:
         return resolveUserJoinMessage(msg, authorName());
     default:
-        return msg.content;
+        return std::nullopt;
     }
 }
 
@@ -74,7 +75,7 @@ MessageManager::MessageManager(Snowflake accountId, Discord::Client *client,
     messageCache.setMaxCost(1'000);
 
     parser->setUserResolver([this](Snowflake userId, Snowflake sourceChannelId) {
-        return this->userManager->getDisplayName(userId, this->client->getGuildIdForChannel(sourceChannelId));
+        return this->userManager->getUser(userId) ? std::optional(this->userManager->getDisplayName(userId, this->client->getGuildIdForChannel(sourceChannelId))) : std::nullopt;
     });
 
     // connect(client, &Discord::Client::messagesReceived, this, &MessageManager::onApiMessagesReceived);
@@ -88,7 +89,10 @@ void MessageManager::parseMessageContent(Discord::Message &msg)
     auto authorName = [&] {
         return userManager->getAuthorDisplayName(msg.author.get(), client->getGuildIdForChannel(msg.channelId));
     };
-    cacheParsedContent(msg, resolveSystemMessageContent(msg, authorName), msg.channelId);
+    if (const auto systemText = systemMessageText(msg, authorName))
+        msg.parsedContentCached = systemText->toHtmlEscaped();
+    else
+        cacheParsedContent(msg, msg.content, msg.channelId);
 
     if (msg.type.hasValue() && msg.type.get() == Discord::MessageType::THREAD_STARTER_MESSAGE &&
         msg.referencedMessage && msg.referencedMessage->content.hasValue() &&
@@ -98,38 +102,48 @@ void MessageManager::parseMessageContent(Discord::Message &msg)
     if (msg.snapshotMessage && msg.snapshotMessage->content.hasValue() &&
         msg.snapshotMessage->parsedContentCached.isEmpty())
         cacheParsedContent(*msg.snapshotMessage, msg.snapshotMessage->content.get(), msg.channelId);
+
+    if (msg.referencedMessage)
+        cacheReplyPreview(*msg.referencedMessage);
 }
 
-static const QSet<QString> OfficialTopicExcludedRules = { QStringLiteral("inlineCode"), QStringLiteral("br") };
-static const QSet<QString> OfficialBioExcludedRules = { QStringLiteral("br"), QStringLiteral("user"), QStringLiteral("link") };
-
-static Markdown::ParseState inlineParseState(Snowflake channelId)
+static Markdown::Surfaces::Source markdownSource(const Discord::Message &msg, Snowflake channelId)
 {
-    Markdown::ParseState state;
-    state.isInline = true;
-    state.customState["channelId"] = quint64(channelId);
-    return state;
+    return { channelId, msg.webhookId.hasValue(), msg.showsHeadingsAndLists() };
 }
 
 void MessageManager::cacheParsedContent(Discord::Message &msg, const QString &content, Snowflake channelId) const
 {
-    auto ast = parser->parse(content, inlineParseState(channelId));
-    msg.parsedContentCached = parser->toHtml(ast, Markdown::Parser::isEmojiOnly(ast));
+    const auto ast = parser->parse(content, Markdown::Surfaces::message(markdownSource(msg, channelId)));
+    msg.parsedContentCached = parser->toHtml(ast, Markdown::Parser::isEmojiOnly(ast) ? Markdown::HtmlLayout::LargeEmoji : Markdown::HtmlLayout::Blocks);
     msg.contentIsSingleLink = Markdown::Parser::isSingleLink(ast);
+    msg.contentSpoilersALink = Markdown::Parser::spoilersALink(ast);
 }
 
-QString MessageManager::channelTopicHtml(const QString &topic, Snowflake channelId) const
+void MessageManager::cacheReplyPreview(Discord::Message &replied) const
 {
-    Markdown::ParseState state = inlineParseState(channelId);
-    state.excludedRules = OfficialTopicExcludedRules;
-    return parser->toHtml(parser->parse(topic, state));
+    const Discord::Message &visible = replied.contentMessage();
+    replied.replyPreviewCached = markdownHtml(visible.content.valueOr(QString()), Markdown::Surfaces::replyPreview(markdownSource(visible, replied.channelId)), Markdown::HtmlLayout::OneLine);
+}
+
+QString MessageManager::markdownHtml(const QString &text, const Markdown::ParseState &surface, Markdown::HtmlLayout layout) const
+{
+    return text.isEmpty() ? QString() : parser->toHtml(parser->parse(text, surface), layout);
+}
+
+QString MessageManager::channelTopicHtml(const QString &topic, Snowflake channelId, Markdown::HtmlLayout layout) const
+{
+    return markdownHtml(topic, Markdown::Surfaces::channelTopic(channelId), layout);
 }
 
 QString MessageManager::profileBioHtml(const QString &bio) const
 {
-    Markdown::ParseState state = inlineParseState(Snowflake::Invalid);
-    state.excludedRules = OfficialBioExcludedRules;
-    return parser->toHtml(parser->parse(bio, state));
+    return markdownHtml(bio, Markdown::Surfaces::profileBio());
+}
+
+void MessageManager::setMessageTimeFormat(const MessageTimeFormat &format)
+{
+    parser->setTimeFormat(format);
 }
 
 void MessageManager::setChannelLinkResolver(Markdown::ChannelLinkResolverFn resolver)
@@ -140,14 +154,6 @@ void MessageManager::setChannelLinkResolver(Markdown::ChannelLinkResolverFn reso
 void MessageManager::setRoleResolver(Markdown::RoleResolverFn resolver)
 {
     parser->setRoleResolver(std::move(resolver));
-}
-
-void MessageManager::setChannelResolver(std::function<QString(Snowflake)> resolver)
-{
-    parser->setChannelResolver([resolver](const QString &channelId) {
-        Snowflake id(channelId.toULongLong());
-        return resolver(id);
-    });
 }
 
 void MessageManager::setEmojiManager(EmojiManager *manager)
@@ -567,9 +573,7 @@ void MessageManager::sendMessage(Snowflake channelId, const QString &content,
         preview.type = Discord::MessageType::DEFAULT;
     }
 
-    auto ast = parser->parse(content, inlineParseState(channelId));
-    bool jumbo = Markdown::Parser::isEmojiOnly(ast);
-    preview.parsedContentCached = parser->toHtml(ast, jumbo);
+    cacheParsedContent(preview, content, channelId);
 
     // get our fake preview in
     emit messagesReceived(

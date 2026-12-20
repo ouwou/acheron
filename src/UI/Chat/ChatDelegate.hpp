@@ -10,6 +10,9 @@ namespace UI {
 class ChatModel;
 class ChatView;
 class EmojiTextObject;
+namespace ChatLayout {
+struct EmbedText;
+}
 
 class ChatDelegate : public QStyledItemDelegate
 {
@@ -25,6 +28,9 @@ private:
     bool paintBodyTextOnly(QPainter *painter, const QStyleOptionViewItem &option,
                            const QModelIndex &index, const ChatModel *chatModel, const ChatView *chatView,
                            const QRect &textRect, const QRect &damage) const;
+
+    void drawEmbedText(QPainter *painter, const ChatLayout::EmbedText &text, const QRect &rect, const QColor &color,
+                       const ChatModel *chatModel, const ChatView *chatView) const;
 
     EmojiTextObject *emojiHandler;
 };

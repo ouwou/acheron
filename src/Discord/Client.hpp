@@ -24,6 +24,7 @@
 #include "GuildRequests.hpp"
 #include "HttpClient.hpp"
 #include "MessageQueue.hpp"
+#include "SettingsPatch.hpp"
 #include "ClientIdentity.hpp"
 
 using Acheron::Core::Snowflake;
@@ -130,6 +131,7 @@ public:
     bool cancelMessageSend(const QString &nonce);
     void editMessage(Snowflake channelId, Snowflake messageId, const QString &content, bool keepReplyUnpinged = false);
     void deleteMessage(Snowflake channelId, Snowflake messageId);
+    void suppressEmbeds(Snowflake channelId, Snowflake messageId, qint64 currentFlags);
     using PinCallback = std::function<void(const Core::Result<void> &)>;
     void pinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback);
     void unpinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback);
@@ -230,6 +232,10 @@ public:
                                FrecencyPatchCallback callback);
 
     [[nodiscard]] const Proto::PreloadedUserSettings &getSettings() const;
+
+    // partialProto holds whole top-level fields, anything missing inside one is reset
+    void patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback);
+    void sendPresenceUpdate(const UpdatePresence &presence);
     [[nodiscard]] const User &getMe() const;
     [[nodiscard]] bool isPremium() const;
 
@@ -372,6 +378,7 @@ signals:
     void attachmentUploadProgress(const QString &nonce, int fileIndex, qint64 sent, qint64 total);
 
     void reconnecting(int attempt);
+    void resumed();
     void errorOccurred(const QString &errorStr);
     void authenticationFailed();
     void heartbeatSessionChanged(const HeartbeatSession &session);
@@ -406,6 +413,7 @@ private slots:
 private:
     void fetchMessages(Snowflake channelId, QUrlQuery query, int limit, MessagesCallback callback);
     void indexGuildMappings(const GatewayGuild &guild);
+    void replaceSettings(Proto::PreloadedUserSettings updated);
     void applyDiscordLocale();
     void updateActiveState();
     void syncHeartbeatSession();

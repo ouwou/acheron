@@ -3,6 +3,7 @@
 #include <QDateTime>
 
 #include "ActivityFormat.hpp"
+#include "OwnStatus.hpp"
 #include "Core/Logging.hpp"
 
 namespace Acheron {
@@ -41,6 +42,11 @@ void PresenceManager::setSelfUserId(Snowflake userId)
     selfUserId = userId;
 }
 
+void PresenceManager::setSelfSessionId(const QString &sessionId)
+{
+    selfSessionId = sessionId;
+}
+
 void PresenceManager::reset()
 {
     for (auto it = presences.cbegin(); it != presences.cend(); ++it)
@@ -49,7 +55,6 @@ void PresenceManager::reset()
     presences.clear();
     selfPresence = PresenceEntry();
     selfCustomStatus.reset();
-    sessionsReplaceSeen = false;
     showCurrentGame = true;
     markDirty(selfUserId);
 }
@@ -170,55 +175,32 @@ void PresenceManager::rebuildSelfActivities(QList<Discord::Activity> sessionActi
     selfPresence.sortedActivities = ActivityFormat::sortAndFilter(sessionActivities);
 }
 
-void PresenceManager::applyProtoStatus(const Proto::PreloadedUserSettings &settings)
+void PresenceManager::applyOwnStatus(const OwnStatus &own)
 {
-    const Proto::StatusSettings status = settings.status.has_value() ? settings.status.value() : Proto::StatusSettings();
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    showCurrentGame = own.settings().showCurrentGame.value_or(true);
 
-    showCurrentGame = status.showCurrentGame.value_or(true);
+    selfPresence.status = Discord::parseStatus(own.presenceStatus());
 
-    if (!sessionsReplaceSeen) {
-        Discord::StatusType resolved = Discord::StatusType::ONLINE;
-        if (status.status.has_value()) {
-            resolved = Discord::parseStatus(status.status.value());
-            if (resolved == Discord::StatusType::UNKNOWN)
-                resolved = Discord::StatusType::ONLINE;
+    selfCustomStatus.reset();
+    if (const std::optional<Proto::CustomStatus> source = own.customStatus()) {
+        Discord::Activity activity;
+        activity.name = QStringLiteral("Custom Status");
+        activity.type = Discord::ActivityType::CUSTOM;
+        activity.state = source->text;
+        activity.createdAt = static_cast<qint64>(source->createdAtMs);
+
+        if (source->hasEmoji()) {
+            Discord::ActivityEmoji emoji;
+            if (!source->emojiName.isEmpty())
+                emoji.name = source->emojiName;
+            if (source->emojiId != 0)
+                emoji.id = Core::Snowflake(source->emojiId);
+            activity.emoji = emoji;
         }
 
-        if (status.statusExpiresAtMs != 0 && now > static_cast<qint64>(status.statusExpiresAtMs))
-            resolved = Discord::StatusType::ONLINE;
-
-        selfPresence.status = resolved;
+        selfCustomStatus = activity;
     }
 
-    std::optional<Discord::Activity> custom;
-    if (status.customStatus.has_value()) {
-        const Proto::CustomStatus &source = status.customStatus.value();
-        const bool expired = source.expiresAtMs != 0 && now > static_cast<qint64>(source.expiresAtMs);
-        const bool hasEmojiId = source.emojiId != 0;
-
-        if (!expired &&
-            (!source.text.isEmpty() || !source.emojiName.isEmpty() || hasEmojiId)) {
-            Discord::Activity activity;
-            activity.name = QStringLiteral("Custom Status");
-            activity.type = Discord::ActivityType::CUSTOM;
-            activity.state = source.text;
-            activity.createdAt = static_cast<qint64>(source.createdAtMs);
-
-            if (!source.emojiName.isEmpty() || hasEmojiId) {
-                Discord::ActivityEmoji emoji;
-                if (!source.emojiName.isEmpty())
-                    emoji.name = source.emojiName;
-                if (hasEmojiId)
-                    emoji.id = Core::Snowflake(source.emojiId);
-                activity.emoji = emoji;
-            }
-
-            custom = activity;
-        }
-    }
-
-    selfCustomStatus = custom;
     rebuildSelfActivities(selfPresence.sortedActivities);
     markDirty(selfUserId);
 }
@@ -343,41 +325,22 @@ void PresenceManager::onPresencesReplace(const QList<Discord::Presence> &replace
         apply(presence, {});
 }
 
+// as the official client: your own dot is your chosen status, the other sessions only add what the active one is playing
 void PresenceManager::onSessionsReplace(const QList<Discord::UserSession> &sessions)
 {
-    if (sessions.isEmpty())
-        return;
-
-    const Discord::UserSession *chosen = nullptr;
+    QList<Discord::Activity> remoteActivities;
     for (const Discord::UserSession &session : sessions) {
-        if (session.isAggregate()) {
-            chosen = &session;
+        const bool active = session.active.hasValue() && session.active.get();
+        const bool ours = session.sessionId.hasValue() && session.sessionId.get() == selfSessionId;
+        if (active && !ours) {
+            if (session.activities.hasValue())
+                remoteActivities = session.activities.get();
             break;
         }
     }
 
-    if (chosen == nullptr) {
-        for (const Discord::UserSession &session : sessions) {
-            if (session.active.hasValue() && session.active.get()) {
-                chosen = &session;
-                break;
-            }
-        }
-    }
-
-    if (chosen == nullptr)
-        chosen = &sessions.constFirst();
-
-    selfPresence.status = chosen->statusType();
-    if (selfPresence.status == Discord::StatusType::UNKNOWN)
-        selfPresence.status = Discord::StatusType::ONLINE;
-    rebuildSelfActivities(chosen->activities.hasValue() ? chosen->activities.get()
-                                                        : QList<Discord::Activity>());
-
-    selfPresence.clientStatus = Discord::ClientStatus();
+    rebuildSelfActivities(remoteActivities);
     selfPresence.receivedAtMs = QDateTime::currentMSecsSinceEpoch();
-    sessionsReplaceSeen = true;
-
     markDirty(selfUserId);
 }
 

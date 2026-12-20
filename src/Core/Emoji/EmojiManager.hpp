@@ -49,6 +49,9 @@ public:
     [[nodiscard]] QList<PickerEmoji> frequentlyUsed(Snowflake channelId, EmojiIntention intention);
     [[nodiscard]] QList<PickerEmoji> quickReactions(Snowflake channelId, int count);
 
+    // usable without a channel, e.g. in a custom status
+    [[nodiscard]] std::optional<Discord::Emoji> usableCustomEmoji(Snowflake emojiId);
+
     void trackMessageEmojis(const QString &content);
     void trackReaction(const QString &reactionEmoji);
 

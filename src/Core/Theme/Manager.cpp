@@ -128,6 +128,12 @@ std::optional<QColor> Manager::systemColor(Token token) const
         tint.setAlpha(descriptor(token).defaultColor.alpha());
         return tint;
     }
+    if (token == Token::CodeBg)
+        return palette.color(QPalette::AlternateBase);
+    if (token == Token::QuoteBar)
+        return palette.color(QPalette::Mid);
+    if (token == Token::SpoilerBg)
+        return palette.color(QPalette::Dark);
     return std::nullopt;
 }
 

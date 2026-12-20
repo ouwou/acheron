@@ -17,6 +17,8 @@
 namespace Acheron {
 namespace Core {
 
+class OwnStatus;
+
 struct PresenceEntry
 {
     Discord::StatusType status = Discord::StatusType::OFFLINE;
@@ -32,11 +34,12 @@ public:
     explicit PresenceManager(QObject *parent = nullptr);
 
     void setSelfUserId(Snowflake userId);
+    void setSelfSessionId(const QString &sessionId);
     void reset();
 
     void loadMergedPresences(const Discord::MergedPresences &merged,
                              const QList<Snowflake> &guildIdsInOrder);
-    void applyProtoStatus(const Proto::PreloadedUserSettings &settings);
+    void applyOwnStatus(const OwnStatus &own);
 
     [[nodiscard]] PresenceBadge badge(Snowflake userId, Snowflake guildId = {}) const;
     [[nodiscard]] QList<Discord::Activity> activities(Snowflake userId, Snowflake guildId = {}) const;
@@ -69,9 +72,9 @@ private:
     QHash<Snowflake, QHash<Snowflake, PresenceEntry>> presences;
 
     Snowflake selfUserId;
+    QString selfSessionId;
     PresenceEntry selfPresence;
     std::optional<Discord::Activity> selfCustomStatus;
-    bool sessionsReplaceSeen = false;
     bool showCurrentGame = true;
 
     QSet<Snowflake> dirtyUsers;

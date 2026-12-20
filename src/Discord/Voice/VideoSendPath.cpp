@@ -366,7 +366,7 @@ void VoiceClient::VideoSendPath::sendFrame(const EncodedVideoFrame &frame, int q
         return;
 
     std::span<const uint8_t> outgoing = frame.data;
-    if (dave && dave->isDaveEnabled()) {
+    if (dave) {
         const std::optional<std::span<const uint8_t>> encrypted = daveEncrypt(frame.data, layer->ssrc);
         if (!encrypted) {
             layer->awaitsKeyframe = true;

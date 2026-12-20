@@ -2,14 +2,24 @@
 
 #include <QtWidgets>
 
+#include "Core/Snowflake.hpp"
+
 namespace Acheron {
+namespace Core {
+class Session;
+}
+
 namespace UI {
+
+class StatusPage;
 
 class SettingsWindow : public QWidget
 {
     Q_OBJECT
 public:
-    explicit SettingsWindow(QWidget *parent = nullptr);
+    explicit SettingsWindow(Core::Session *session, QWidget *parent = nullptr);
+
+    void selectAccount(Core::Snowflake accountId);
 
 #ifndef ACHERON_NO_VOICE
     void showVoicePage();
@@ -18,6 +28,7 @@ public:
 signals:
     void channelListModeChanged(bool classic);
     void channelListIndentChanged();
+    void showAllTimestampsChanged(bool show);
     void closeToTrayChanged();
     void animateEmojiChanged(bool enabled);
     void animateStickersChanged(bool enabled);
@@ -30,6 +41,8 @@ private:
 
     QListWidget *categoryList;
     QStackedWidget *pages;
+    Core::Session *session;
+    StatusPage *statusPage;
 #ifndef ACHERON_NO_VOICE
     int voicePage = 0;
 #endif
