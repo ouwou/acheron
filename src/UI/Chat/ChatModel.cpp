@@ -927,6 +927,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
         return isSystemMessageType(msg.type);
     case IsPinnedRole:
         return msg.isPinned();
+    case MessageFlagsRole:
+        return msg.flags.hasValue() ? static_cast<qint64>(msg.flags.get()) : qint64(0);
     case MessageTypeRole:
         return static_cast<int>(msg.type.get());
     case IsForwardedRole:

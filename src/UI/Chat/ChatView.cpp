@@ -291,6 +291,12 @@ void ChatView::mousePressEvent(QMouseEvent *event)
         auto resolved = ChatLayout::resolveLayout(this, idx);
         auto region = ChatLayout::hitTest(resolved, pos);
 
+        if (overEmbedRemoveButton(resolved, idx, pos)) {
+            clearSelection();
+            pressedEmbedRemove = true;
+            return;
+        }
+
         const auto target = region ? MediaTargets::forRegion(resolved, *region) : MediaTarget();
         if (target.isValid()) {
             clearSelection();
@@ -381,7 +387,7 @@ void ChatView::mouseMoveEvent(QMouseEvent *event)
             shape = Qt::PointingHandCursor;
         }
     }
-    if (gifs->isOverStar(pos))
+    if (gifs->isOverStar(pos) || overEmbedRemoveButton(resolved, idx, pos))
         shape = Qt::PointingHandCursor;
     if (viewport()->cursor().shape() != shape)
         viewport()->setCursor(shape);
@@ -465,6 +471,10 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
     auto region = ChatLayout::hitTest(resolved, pos);
 
     auto *chatModel = qobject_cast<ChatModel *>(model());
+    if (std::exchange(pressedEmbedRemove, false) && chatModel && overEmbedRemoveButton(resolved, idx, pos)) {
+        emit removeEmbedsRequested(chatModel->getActiveChannelId(), resolved.ctx.messageId, idx.data(ChatModel::MessageFlagsRole).toLongLong());
+        return;
+    }
     if (!region || !chatModel) {
         QListView::mouseReleaseEvent(event);
         return;
@@ -978,6 +988,20 @@ bool ChatView::canDeleteMessage(const QModelIndex &index) const
 {
     Core::Snowflake authorId = index.data(ChatModel::UserIdRole).toULongLong();
     return authorId == currentUserId || canManageMessages;
+}
+
+bool ChatView::canRemoveEmbeds(const QModelIndex &index) const
+{
+    const bool ephemeral = index.data(ChatModel::MessageFlagsRole).toLongLong() & static_cast<qint64>(Discord::MessageFlag::EPHEMERAL);
+    return canShowActionBar(index) && !index.data(ChatModel::IsSystemMessageRole).toBool() && !ephemeral && canDeleteMessage(index);
+}
+
+bool ChatView::overEmbedRemoveButton(const ChatLayout::ResolvedLayout &resolved, const QModelIndex &index, const QPoint &pos) const
+{
+    if (resolved.layout.embedLayouts.isEmpty() || !canRemoveEmbeds(index))
+        return false;
+    const QList<QRect> rects = ChatLayout::embedRemoveRects(resolved.ctx.embeds, resolved.layout.embedLayouts);
+    return std::any_of(rects.cbegin(), rects.cend(), [&pos](const QRect &rect) { return rect.contains(pos); });
 }
 
 QModelIndex ChatView::messageUnderCursor(const QPoint &globalPos) const

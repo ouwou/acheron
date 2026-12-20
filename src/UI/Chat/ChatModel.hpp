@@ -263,6 +263,7 @@ public:
         StickersRole,
         IsPinnedRole,
         IsMentionedRole,
+        MessageFlagsRole,
     };
 
     void setAccount(Snowflake accountId);
