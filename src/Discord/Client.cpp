@@ -1166,6 +1166,21 @@ void Client::forwardMessage(Snowflake toChannelId, Snowflake fromChannelId, Snow
             });
 }
 
+void Client::suppressEmbeds(Snowflake channelId, Snowflake messageId, qint64 currentFlags)
+{
+    QString endpoint = "/channels/" + QString::number(channelId) + "/messages/" +
+                       QString::number(messageId);
+
+    QJsonObject payload;
+    payload["flags"] = currentFlags | static_cast<qint64>(MessageFlag::SUPPRESS_EMBEDS);
+
+    httpClient->patch(endpoint, payload, [channelId, messageId](const HttpResponse &response) {
+        if (!response.success)
+            qCWarning(LogDiscord) << "Failed to remove embeds from message" << messageId << "in channel"
+                                  << channelId << ":" << response.error;
+    });
+}
+
 void Client::deleteMessage(Snowflake channelId, Snowflake messageId)
 {
     QString endpoint = "/channels/" + QString::number(channelId) + "/messages/" +

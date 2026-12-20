@@ -62,6 +62,16 @@ struct StatusSettings
     QByteArray toSettingsPatch() const;
 };
 
+struct VoiceAndVideoSettings
+{
+    std::optional<uint32_t> afkTimeoutSeconds;
+    QByteArray unknownFields;
+
+    static VoiceAndVideoSettings fromProto(ProtoReader &reader);
+    QByteArray toProto() const;
+    QByteArray toSettingsPatch() const;
+};
+
 struct LocalizationSettings
 {
     std::optional<QString> locale;
@@ -88,6 +98,7 @@ struct PreloadedUserSettings
     std::optional<StatusSettings> status;
     std::optional<LocalizationSettings> localization;
     std::optional<AppearanceSettings> appearance;
+    std::optional<VoiceAndVideoSettings> voiceAndVideo;
 
     static PreloadedUserSettings fromProto(ProtoReader &reader);
     static PreloadedUserSettings fromBase64(const QString &base64);

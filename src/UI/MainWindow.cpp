@@ -1858,6 +1858,23 @@ void MainWindow::setupUi()
                 }
             });
 
+    connect(chatView, &ChatView::removeEmbedsRequested, this,
+            [this](Snowflake channelId, Snowflake messageId, qint64 currentFlags) {
+                if (!currentInstance)
+                    return;
+
+                if (QApplication::keyboardModifiers() & Qt::ShiftModifier) {
+                    currentInstance->discord()->suppressEmbeds(channelId, messageId, currentFlags);
+                    return;
+                }
+
+                ConfirmPopup dialog(tr("Remove Embeds"),
+                                    tr("Are you sure you want to remove all embeds on this message? They'll be removed for everyone."),
+                                    tr("Remove All Embeds"), this);
+                if (dialog.exec() == QDialog::Accepted && currentInstance)
+                    currentInstance->discord()->suppressEmbeds(channelId, messageId, currentFlags);
+            });
+
     connect(chatView, &ChatView::deleteMessageRequested, this,
             [this](Snowflake channelId, Snowflake messageId) {
                 if (!currentInstance)
@@ -3141,7 +3158,7 @@ void MainWindow::openAccountsWindow()
 void MainWindow::openSettingsWindow()
 {
     if (!settingsWindow) {
-        settingsWindow = new SettingsWindow(this);
+        settingsWindow = new SettingsWindow(session, this);
         connect(settingsWindow, &SettingsWindow::channelListModeChanged, this, [this](bool classic) {
             setChannelListMode(classic ? ChannelListMode::Classic : ChannelListMode::Tree);
         });
@@ -3167,6 +3184,8 @@ void MainWindow::openSettingsWindow()
                 &Core::AnimatedImageCache::setAnimationLimitMiB);
     }
 
+    if (currentInstance)
+        settingsWindow->selectAccount(currentInstance->accountId());
     if (!settingsWindow->isVisible())
         WindowPlacement::centerOver(settingsWindow, this);
     settingsWindow->show();
@@ -3182,7 +3201,7 @@ void MainWindow::applyCloseToTray()
 
     if (!wanted) {
         if (isHidden())
-            showFromTray();
+            bringToFront();
         delete trayIcon;
         trayIcon = nullptr;
         return;
@@ -3191,11 +3210,11 @@ void MainWindow::applyCloseToTray()
     trayIcon = new TrayIcon(this);
     trayIcon->setToolTip(windowTitle());
     connect(this, &QWidget::windowTitleChanged, trayIcon, &TrayIcon::setToolTip);
-    connect(trayIcon, &TrayIcon::showWindowRequested, this, &MainWindow::showFromTray);
+    connect(trayIcon, &TrayIcon::showWindowRequested, this, &MainWindow::bringToFront);
     connect(trayIcon, &TrayIcon::quitRequested, this, &MainWindow::quitFromTray);
 }
 
-void MainWindow::showFromTray()
+void MainWindow::bringToFront()
 {
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();

@@ -124,6 +124,8 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
     connect(imageManager, &Core::ImageManager::imageUnavailable, this, [this](const QUrl &url) {
         if (Discord::Cdn::isStickerUrl(url))
             refreshRowsShowingSticker(url);
+        else if (this->imageManager->hasNoPreview(url))
+            refreshRowsShowingAttachment(url);
     });
 
     connect(imageManager, &Core::ImageManager::imageFetched, this,
@@ -254,6 +256,23 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
                     }
                 }
             });
+}
+
+void ChatModel::refreshRowsShowingAttachment(const QUrl &proxyUrl)
+{
+    for (int row = 0; row < messages.size(); ++row) {
+        const auto &attachments = messages[row].contentMessage().attachments;
+        if (!attachments.hasValue())
+            continue;
+        const bool shown = std::any_of(attachments->cbegin(), attachments->cend(), [&proxyUrl](const Discord::Attachment &att) {
+            return att.proxyUrl.hasValue() && QUrl(*att.proxyUrl) == proxyUrl;
+        });
+        if (shown) {
+            invalidateDocCacheForMessage(messages[row].id);
+            const QModelIndex idx = index(row, 0);
+            emit dataChanged(idx, idx, { AttachmentsRole, CachedSizeRole });
+        }
+    }
 }
 
 void ChatModel::refreshRowsShowingSticker(const QUrl &stickerUrl)
@@ -533,7 +552,7 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
             data.proxyUrl = QUrl(*att.proxyUrl);
             data.originalUrl = QUrl(*att.url);
             const MediaFlags media = mediaFlagsFor(att, visible);
-            data.isImage = media.isImage;
+            data.isImage = media.isImage && !imageManager->hasNoPreview(data.proxyUrl);
             data.contentType = media.contentType;
             data.isVideo = media.isVideo;
             data.isVoiceMessage = media.isVoiceMessage;
@@ -908,6 +927,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
         return isSystemMessageType(msg.type);
     case IsPinnedRole:
         return msg.isPinned();
+    case MessageFlagsRole:
+        return msg.flags.hasValue() ? static_cast<qint64>(msg.flags.get()) : qint64(0);
     case MessageTypeRole:
         return static_cast<int>(msg.type.get());
     case IsForwardedRole:
@@ -1392,7 +1413,8 @@ ChatModel::MediaFlags ChatModel::mediaFlagsFor(const Discord::Attachment &att, c
         return *cached;
 
     MediaFlags flags;
-    flags.isImage = att.isImage();
+    // as the official client: an image discord gave no size for is shown as a file
+    flags.isImage = att.isImage() && att.hasPictureSize();
     flags.contentType = att.contentType.hasValue() ? *att.contentType : QString();
 
     const QUrl url(att.url.hasValue() ? *att.url : QString());
