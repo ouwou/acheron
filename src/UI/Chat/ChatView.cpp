@@ -584,7 +584,6 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
 
     case Kind::Avatar:
     case Kind::UsernameHeader:
-        // the author's profile, like the official client (#159)
         if (!hasTextSelection())
             emit userMentionClicked(Core::Snowflake(idx.data(ChatModel::UserIdRole).toULongLong()));
         break;

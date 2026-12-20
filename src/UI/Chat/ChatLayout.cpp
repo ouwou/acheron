@@ -800,12 +800,7 @@ MessageLayout calculateMessageLayout(const LayoutContext &ctx)
 
     if (layout.showHeader) {
         layout.hitRegions.append({ HitRegion::Kind::Avatar, layout.avatarRect, -1, -1, {} });
-        // the name as drawn in bold (see ChatDelegate), not the time after it
-        QFont headerFont = ctx.font;
-        headerFont.setBold(true);
-        QRect nameRect = layout.headerRect;
-        nameRect.setWidth(std::min(QFontMetrics(headerFont).horizontalAdvance(ctx.username), layout.headerRect.width()));
-        layout.hitRegions.append({ HitRegion::Kind::UsernameHeader, nameRect, -1, -1, {} });
+        layout.hitRegions.append({ HitRegion::Kind::UsernameHeader, headerNameRect(layout, ctx.font, ctx.username), -1, -1, {} });
     }
 
     if (!ctx.htmlContent.isEmpty()) {
@@ -1399,6 +1394,13 @@ QFont headerTimeFont(const QFont &font)
     QFont light = font;
     light.setWeight(QFont::Light);
     return light;
+}
+
+QRect headerNameRect(const MessageLayout &layout, const QFont &font, const QString &username)
+{
+    QRect rect = layout.headerRect;
+    rect.setWidth(std::min(QFontMetrics(headerNameFont(font)).horizontalAdvance(username), rect.width()));
+    return rect;
 }
 
 QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QString &time)
