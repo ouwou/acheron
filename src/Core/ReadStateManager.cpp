@@ -506,6 +506,15 @@ void ReadStateManager::registerChannel(const Discord::Channel &channel, Snowflak
         resourceChannels.remove(channelId);
 }
 
+// discord leaves out the read state of a dm nothing new came into since it was read, the official client guesses its last message (guessAckMessageId)
+void ReadStateManager::registerReadyPrivateChannel(const Discord::Channel &channel)
+{
+    const Snowflake channelId = channel.id.get();
+    if (channel.lastMessageId.hasValue() && !channelReadStates.contains(channelId))
+        entryFor(channelId).lastMessageId = channel.lastMessageId.get();
+    registerPrivateChannel(channel);
+}
+
 void ReadStateManager::registerPrivateChannel(const Discord::Channel &channel)
 {
     Snowflake channelId = channel.id.get();
@@ -727,14 +736,14 @@ void ReadStateManager::flushOutgoingAck(Snowflake channelId)
     emit ackRequested(channelId, messageId);
 }
 
-void ReadStateManager::setActiveChannel(Snowflake channelId)
+void ReadStateManager::setActiveChannel(Snowflake channelId, bool atBottom)
 {
     if (activeChannelId != channelId) {
         if (channelId.isValid())
             ackIdAtSelect.insert(channelId, effectiveAckId(channelId, guildForChannel(channelId)));
 
         activeChannelId = channelId;
-        activeChannelAtBottom = true;
+        activeChannelAtBottom = atBottom;
     }
 
     tryAckActiveChannel();

@@ -145,6 +145,11 @@ ChatView::ChatView(QWidget *parent) : QListView(parent), hoveredRow(-1), hovered
     jumpToPresentBar->setVisible(false);
     connect(jumpToPresentBar, &JumpToPresentBar::clicked, this, &ChatView::jumpToPresent);
 
+    unreadBar = new UnreadBar(this);
+    unreadBar->setVisible(false);
+    connect(unreadBar, &UnreadBar::clicked, this, &ChatView::jumpToUnreadMarker);
+    connect(unreadBar, &UnreadBar::markAsReadClicked, this, &ChatView::markUnreadAsReadRequested);
+
     actionBar = new MessageActionBar(viewport());
     connect(actionBar, &MessageActionBar::shiftHeldChanged, this, &ChatView::updateHoveredMessage);
     connect(actionBar, &MessageActionBar::triggered, this, &ChatView::onActionBarTriggered);
@@ -175,6 +180,11 @@ ChatView::ChatView(QWidget *parent) : QListView(parent), hoveredRow(-1), hovered
 
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &ChatView::onScrollBarValueChanged);
     connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, &ChatView::updateJumpToPresentBar);
+    // the content can settle at the bottom without the scroll position moving, e.g. unreads that all fit
+    connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int max) {
+        if (!atBottom && verticalScrollBar()->value() >= max && modelAtLatest())
+            setAtBottom(true);
+    });
 }
 
 void ChatView::setImageManager(Core::ImageManager *manager)
@@ -229,6 +239,7 @@ void ChatView::resizeEvent(QResizeEvent *event)
 
     QListView::resizeEvent(event);
     positionJumpToPresentBar();
+    positionUnreadBar();
 }
 
 void ChatView::updateGeometries()
@@ -771,18 +782,30 @@ void ChatView::onModelReset()
     anchorIndex = QPersistentModelIndex();
 
     auto *chatModel = qobject_cast<ChatModel *>(model());
+    // the channel switch's empty reset, the unread page is still on its way
+    if (pendingJumpIsUnread && chatModel && chatModel->rowCount() == 0) {
+        updateJumpToPresentBar();
+        return;
+    }
+
+    // the last read message may be gone, any unread after it will do
     bool hasJumpTarget = pendingJumpMessageId.isValid() && chatModel &&
-                         chatModel->rowForMessage(pendingJumpMessageId) >= 0;
-    if (!hasJumpTarget)
+                         (pendingJumpIsUnread ? chatModel->firstRowAfter(pendingJumpMessageId) >= 0
+                                              : chatModel->rowForMessage(pendingJumpMessageId) >= 0);
+    if (!hasJumpTarget) {
         pendingJumpMessageId = Core::Snowflake::Invalid;
+        pendingJumpIsUnread = false;
+    }
 
     setAtBottom(!hasJumpTarget && modelAtLatest());
 
     QTimer::singleShot(0, this, [this]() {
         Core::Snowflake target = pendingJumpMessageId;
+        const bool toUnread = std::exchange(pendingJumpIsUnread, false);
         pendingJumpMessageId = Core::Snowflake::Invalid;
-        if (target.isValid() && scrollToMessage(target)) {
+        if (target.isValid() && (toUnread ? scrollToUnreadMarker() : scrollToMessage(target))) {
             maybeRequestFuture();
+            updateScrollState();
             return;
         }
         scrollToBottom();
@@ -795,6 +818,12 @@ void ChatView::onAtLatestChanged(bool atLatest)
 {
     if (atLatest) {
         updateScrollState();
+        // again once the new rows are laid out
+        QTimer::singleShot(0, this, [this] {
+            auto *bar = verticalScrollBar();
+            if (!atBottom && bar->value() >= bar->maximum() && modelAtLatest())
+                setAtBottom(true);
+        });
         return;
     }
     setAtBottom(false);
@@ -858,6 +887,8 @@ void ChatView::onDataChanged(const QModelIndex &topLeft, const QModelIndex &bott
 
 void ChatView::setAtBottom(bool value)
 {
+    // nothing is the bottom until a pending unread jump has scrolled
+    value = value && !pendingJumpIsUnread;
     if (atBottom == value)
         return;
     atBottom = value;
@@ -933,12 +964,85 @@ void ChatView::jumpToMessage(Core::Snowflake messageId)
         return;
 
     pendingJumpMessageId = messageId;
+    pendingJumpIsUnread = false;
     emit jumpRequested(messageId);
+}
+
+void ChatView::expectUnreadJump(Core::Snowflake lastReadId)
+{
+    if (lastReadId.isValid()) {
+        pendingJumpMessageId = lastReadId;
+        pendingJumpIsUnread = true;
+        setAtBottom(false);
+    } else if (std::exchange(pendingJumpIsUnread, false)) {
+        pendingJumpMessageId = Core::Snowflake::Invalid;
+    }
+}
+
+void ChatView::jumpToUnreadMarker()
+{
+    auto *chatModel = qobject_cast<ChatModel *>(model());
+    if (chatModel && !scrollToUnreadMarker())
+        jumpToUnread(chatModel->unreadMarker());
+}
+
+void ChatView::jumpToUnread(Core::Snowflake lastReadId)
+{
+    if (!lastReadId.isValid())
+        return;
+    pendingJumpMessageId = lastReadId;
+    pendingJumpIsUnread = true;
+    emit jumpRequested(lastReadId);
+}
+
+bool ChatView::scrollToUnreadMarker()
+{
+    auto *chatModel = qobject_cast<ChatModel *>(model());
+    if (!chatModel || !chatModel->unreadMarker().isValid())
+        return false;
+
+    const int row = chatModel->firstRowAfter(chatModel->unreadMarker());
+    if (row < 0)
+        return false;
+
+    scrollTo(chatModel->index(row, 0), QAbstractItemView::PositionAtTop);
+    auto *bar = verticalScrollBar();
+    // all of it fits, so stay at the bottom where it counts as read
+    if (bar->value() >= bar->maximum())
+        return true;
+    bar->setValue(bar->value() - viewport()->height() / 6);
+    return true;
+}
+
+void ChatView::showUnreadBar(int count, bool estimated, const QDateTime &since)
+{
+    unreadBar->setSummary(count, estimated, since, timeFormat);
+    positionUnreadBar();
+    unreadBar->raise();
+    unreadBar->show();
+}
+
+void ChatView::hideUnreadBar()
+{
+    unreadBar->hide();
+}
+
+void ChatView::positionUnreadBar()
+{
+    constexpr int SideMargin = 16;
+    constexpr int TopMargin = 8;
+
+    unreadBar->ensurePolished();
+    const QSize hint = unreadBar->sizeHint();
+    const QRect area = viewport()->geometry();
+    unreadBar->setGeometry(area.left() + SideMargin, area.top() + TopMargin,
+                           std::max(0, area.width() - 2 * SideMargin), hint.height());
 }
 
 void ChatView::jumpToPresent()
 {
     pendingJumpMessageId = Core::Snowflake::Invalid;
+    pendingJumpIsUnread = false;
 
     if (modelAtLatest())
         scrollToBottom();
@@ -1240,6 +1344,64 @@ void ChatView::releaseHoverHold(const QPoint &globalPos)
 {
     if (hoverHeldAt && *hoverHeldAt != globalPos && !QApplication::activePopupWidget())
         hoverHeldAt.reset();
+}
+
+UnreadBar::UnreadBar(QWidget *parent) : QWidget(parent)
+{
+    setObjectName("unreadBar");
+    setAttribute(Qt::WA_StyledBackground);
+    setCursor(Qt::PointingHandCursor);
+
+    auto *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(12, 4, 6, 4);
+    layout->setSpacing(12);
+
+    label = new QLabel(this);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    layout->addWidget(label, 1);
+
+    button = new QPushButton(tr("Mark As Read"), this);
+    button->setObjectName("unreadBarButton");
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::NoFocus);
+    layout->addWidget(button, 0);
+    connect(button, &QPushButton::clicked, this, &UnreadBar::markAsReadClicked);
+
+    applyTheme();
+    connect(&Core::Theme::Manager::instance(), &Core::Theme::Manager::themeChanged, this, &UnreadBar::applyTheme);
+}
+
+void UnreadBar::setSummary(int count, bool estimated, const QDateTime &since, const Core::MessageTimeFormat &timeFormat)
+{
+    const QString time = timeFormat.markdownTimestamp(since, QStringLiteral("t"));
+    const QString amount = estimated ? tr("%1+ new messages").arg(count) : count == 1 ? tr("1 new message") : tr("%1 new messages").arg(count);
+    if (since.toLocalTime().date() == QDate::currentDate())
+        label->setText(tr("%1 since %2").arg(amount, time));
+    else
+        label->setText(tr("%1 since %2 on %3").arg(amount, time, timeFormat.markdownTimestamp(since, QStringLiteral("D"))));
+}
+
+void UnreadBar::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton)
+        emit clicked();
+    QWidget::mousePressEvent(event);
+}
+
+void UnreadBar::applyTheme()
+{
+    using namespace Core::Theme;
+    const auto &theme = Manager::instance();
+    QColor accent = theme.color(Token::Highlight);
+    QColor accentText = theme.color(Token::HighlightedText);
+
+    setStyleSheet(QStringLiteral(
+                          "#unreadBar { background: %1; border-radius: 6px; }"
+                          "#unreadBar QLabel { color: %2; font-weight: 600; background: transparent; }"
+                          "#unreadBarButton { background: transparent; color: %2; border: none; padding: 2px 8px; font-weight: 600; }"
+                          "#unreadBarButton:hover { text-decoration: underline; }")
+                          .arg(accent.name(), accentText.name()));
+    adjustSize();
 }
 
 JumpToPresentBar::JumpToPresentBar(QWidget *parent) : QWidget(parent)

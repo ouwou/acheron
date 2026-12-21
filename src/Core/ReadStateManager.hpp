@@ -34,6 +34,7 @@ public:
     void registerChannelGuild(Snowflake channelId, Snowflake guildId);
     void registerChannel(const Discord::Channel &channel, Snowflake guildId);
     void registerPrivateChannel(const Discord::Channel &channel);
+    void registerReadyPrivateChannel(const Discord::Channel &channel);
     void registerThreadParent(Snowflake threadId, Snowflake parentId);
     void removeGuild(Snowflake guildId);
 
@@ -65,7 +66,7 @@ public:
     void onUserGuildSettingsUpdate(const Discord::UserGuildSettings &settings);
     void onNotificationSettingsUpdate(const Discord::NotificationSettings &settings);
 
-    void setActiveChannel(Snowflake channelId);
+    void setActiveChannel(Snowflake channelId, bool atBottom = true);
     void setActiveChannelAtBottom(bool atBottom);
     void markChannelAsRead(Snowflake channelId, Snowflake lastMessageId);
     void markChannelsAsRead(const QList<Snowflake> &channelIds);

@@ -264,6 +264,7 @@ public:
         IsPinnedRole,
         IsMentionedRole,
         MessageFlagsRole,
+        UnreadMarkerRole,
     };
 
     void setAccount(Snowflake accountId);
@@ -305,6 +306,10 @@ public:
     [[nodiscard]] bool isEmbedHidden(Snowflake messageId, int embedIndex, const EmbedData &embed) const { return embed.obscuredBySpoiler && !revealedEmbedSpoilers.contains({ messageId, embedIndex }); }
 
     [[nodiscard]] bool isAtLatest() const { return atLatest; }
+
+    void setUnreadMarker(Snowflake lastReadId);
+    [[nodiscard]] Snowflake unreadMarker() const { return unreadMarkerAfter; }
+    [[nodiscard]] int firstRowAfter(Snowflake messageId) const;
 
     void setVideoNativeSize(Snowflake attachmentId, const QSize &size);
 
@@ -369,6 +374,7 @@ private:
     Snowflake currentGuildId = Snowflake::Invalid;
     Snowflake currentAccountId;
     bool atLatest = true;
+    Snowflake unreadMarkerAfter;
 
     AvatarUrlResolver avatarUrlResolver;
     DisplayNameResolver displayNameResolver;

@@ -46,6 +46,27 @@ struct ChatCursor
     }
 };
 
+class UnreadBar : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit UnreadBar(QWidget *parent = nullptr);
+    void setSummary(int count, bool estimated, const QDateTime &since, const Core::MessageTimeFormat &timeFormat);
+
+signals:
+    void clicked();
+    void markAsReadClicked();
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+
+private:
+    void applyTheme();
+
+    QLabel *label = nullptr;
+    QPushButton *button = nullptr;
+};
+
 class JumpToPresentBar : public QWidget
 {
     Q_OBJECT
@@ -87,6 +108,13 @@ public:
     [[nodiscard]] bool showsAllTimestamps() const { return showAllTimestamps; }
     void setMessageTimeFormat(const Core::MessageTimeFormat &format);
     [[nodiscard]] const Core::MessageTimeFormat &messageTimeFormat() const { return timeFormat; }
+
+    // call before switching to the channel, so its empty reset doesn't count as reaching the bottom
+    void expectUnreadJump(Core::Snowflake lastReadId);
+    void jumpToUnread(Core::Snowflake lastReadId);
+    bool scrollToUnreadMarker();
+    void showUnreadBar(int count, bool estimated, const QDateTime &since);
+    void hideUnreadBar();
 
     // jump flash
     int highlightedRow() const;
@@ -142,6 +170,7 @@ signals:
     void jumpRequested(Core::Snowflake messageId);
     void presentRequested();
     void atBottomChanged(bool atBottom);
+    void markUnreadAsReadRequested();
     void editMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId, const QString &currentContent);
     void deleteMessageRequested(Core::Snowflake channelId, Core::Snowflake messageId);
     void removeEmbedsRequested(Core::Snowflake channelId, Core::Snowflake messageId, qint64 currentFlags);
@@ -251,6 +280,10 @@ private:
     std::optional<QPoint> hoverHeldAt;
     Core::Snowflake actionBarMessageId = Core::Snowflake::Invalid;
     Core::Snowflake pendingJumpMessageId = Core::Snowflake::Invalid;
+    bool pendingJumpIsUnread = false;
+    UnreadBar *unreadBar = nullptr;
+    void positionUnreadBar();
+    void jumpToUnreadMarker();
     Core::Snowflake highlightedMessageId = Core::Snowflake::Invalid;
     qreal highlightAlpha = 0.0;
     QSequentialAnimationGroup *highlightAnimation = nullptr;
