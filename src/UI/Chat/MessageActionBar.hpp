@@ -27,6 +27,7 @@ public:
         CopyId,
         CopyLink,
         Reply,
+        Forward,
         Delete,
     };
     Q_ENUM(Action)
@@ -45,6 +46,7 @@ public:
 
     void setShiftHeld(bool held);
     void setCanDelete(bool canDelete);
+    void setCanForward(bool canForward);
     void setMoreButtonDown(bool down);
 
     void setImageSource(Core::ImageManager *imageManager, Core::Snowflake accountId);
@@ -74,10 +76,12 @@ private:
     QFrame *quickReactionSeparator = nullptr;
     QToolButton *reactionPickerButton = nullptr;
     QToolButton *deleteButton = nullptr;
+    QToolButton *forwardButton = nullptr;
     QToolButton *moreButton = nullptr;
 
     bool shiftHeld = false;
     bool canDelete = false;
+    bool canForward = false;
     bool canReact = false;
     bool reactionPickerOpen = false;
     int quickReactionCount = 0;

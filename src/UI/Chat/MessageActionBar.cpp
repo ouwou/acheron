@@ -36,6 +36,7 @@ MessageActionBar::MessageActionBar(QWidget *parent) : QFrame(parent)
     reactionPickerButton = addButton(Icons::Name::SmilePlus, tr("Add Reaction"), Token::ButtonText);
     connect(reactionPickerButton, &QToolButton::clicked, this, &MessageActionBar::reactionPickerRequested);
     addActionButton(Action::Reply, Icons::Name::Reply, Token::ButtonText);
+    forwardButton = addActionButton(Action::Forward, Icons::Name::Forward, Token::ButtonText);
     deleteButton = addActionButton(Action::Delete, Icons::Name::Trash, Token::ChatError);
     moreButton = addButton(Icons::Name::Ellipsis, tr("More"), Token::ButtonText);
     connect(moreButton, &QToolButton::clicked, this, [this]() {
@@ -57,6 +58,8 @@ QString MessageActionBar::label(Action action)
         return tr("Copy Message Link");
     case Action::Reply:
         return tr("Reply");
+    case Action::Forward:
+        return tr("Forward");
     case Action::Delete:
         return tr("Delete Message");
     }
@@ -78,6 +81,14 @@ void MessageActionBar::setCanDelete(bool canDelete)
     if (this->canDelete == canDelete)
         return;
     this->canDelete = canDelete;
+    updateButtons();
+}
+
+void MessageActionBar::setCanForward(bool canForward)
+{
+    if (this->canForward == canForward)
+        return;
+    this->canForward = canForward;
     updateButtons();
 }
 
@@ -193,6 +204,7 @@ void MessageActionBar::updateButtons()
     quickReactionSeparator->setVisible(showQuickReactions && quickReactionCount > 0);
     reactionPickerButton->setVisible(canReact);
     deleteButton->setVisible(showDelete);
+    forwardButton->setVisible(canForward);
     moreButton->setVisible(!showDelete);
 }
 

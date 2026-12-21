@@ -994,6 +994,12 @@ bool ChatView::canDeleteMessage(const QModelIndex &index) const
     return authorId == currentUserId || canManageMessages;
 }
 
+// system messages (joins, pins, calls) can't be forwarded
+bool ChatView::canForwardMessage(const QModelIndex &index) const
+{
+    return canShowActionBar(index) && !index.data(ChatModel::IsSystemMessageRole).toBool();
+}
+
 bool ChatView::canRemoveEmbeds(const QModelIndex &index) const
 {
     const bool ephemeral = index.data(ChatModel::MessageFlagsRole).toLongLong() & static_cast<qint64>(Discord::MessageFlag::EPHEMERAL);
@@ -1066,6 +1072,7 @@ void ChatView::updateHoveredMessage()
 
     actionBarMessageId = hovered.data(ChatModel::MessageIdRole).toULongLong();
     actionBar->setCanDelete(canDeleteMessage(hovered));
+    actionBar->setCanForward(canForwardMessage(hovered));
     actionBar->setReactions(canReactTo(hovered), quickReactionsFor(hovered));
     actionBar->adjustSize();
     actionBar->move(actionBarPosition(hovered));
@@ -1096,6 +1103,9 @@ void ChatView::triggerMessageAction(MessageActionBar::Action action, Core::Snowf
         break;
     case MessageActionBar::Action::Reply:
         emit replyToMessageRequested(chatModel->getActiveChannelId(), messageId);
+        break;
+    case MessageActionBar::Action::Forward:
+        emit forwardMessageRequested(chatModel->getActiveChannelId(), messageId);
         break;
     case MessageActionBar::Action::Delete:
         emit deleteMessageRequested(chatModel->getActiveChannelId(), messageId);
@@ -1403,6 +1413,8 @@ void ChatView::addMessageMenuItems(QMenu &menu, const QModelIndex &index, const 
     menu.addSeparator();
 
     addMessageAction(menu, MessageActionBar::Action::Reply, messageId);
+    if (canForwardMessage(index))
+        addMessageAction(menu, MessageActionBar::Action::Forward, messageId);
 
     if (isOwnMessage && !index.data(ChatModel::IsSystemMessageRole).toBool() &&
         !index.data(ChatModel::IsForwardedRole).toBool()) {

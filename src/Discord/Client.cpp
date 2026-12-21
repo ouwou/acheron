@@ -1134,6 +1134,38 @@ void Client::editMessage(Snowflake channelId, Snowflake messageId, const QString
             });
 }
 
+// a forward is a message of its own that references the original, as the official client sends it
+void Client::forwardMessage(Snowflake toChannelId, Snowflake fromChannelId, Snowflake fromGuildId, Snowflake messageId)
+{
+    QJsonObject reference;
+    reference["type"] = int(MessageReferenceType::FORWARD);
+    reference["message_id"] = QString::number(messageId);
+    reference["channel_id"] = QString::number(fromChannelId);
+    if (fromGuildId.isValid())
+        reference["guild_id"] = QString::number(fromGuildId);
+
+    const QString nonce = QString::number(Snowflake::generateNonce());
+    QJsonObject payload;
+    payload["content"] = QString();
+    payload["flags"] = 0;
+    payload["mobile_network_type"] = "unknown";
+    payload["nonce"] = nonce;
+    payload["tts"] = false;
+    payload["message_reference"] = reference;
+
+    QString endpoint = "/channels/" + QString::number(toChannelId) + "/messages";
+    messageQueue->enqueue(
+            nonce,
+            [this, endpoint, payload](HttpCallback done) {
+                httpClient->post(endpoint, payload, done);
+            },
+            [toChannelId, messageId](const HttpResponse &response) {
+                if (!response.success)
+                    qCWarning(LogDiscord) << "Failed to forward message" << messageId << "to channel"
+                                          << toChannelId << ":" << response.error;
+            });
+}
+
 void Client::suppressEmbeds(Snowflake channelId, Snowflake messageId, qint64 currentFlags)
 {
     QString endpoint = "/channels/" + QString::number(channelId) + "/messages/" +
