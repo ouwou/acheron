@@ -582,9 +582,13 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
             jumpToMessage(resolved.ctx.replyData.referencedMessageId);
         break;
 
-    case Kind::TextCursor:
     case Kind::Avatar:
     case Kind::UsernameHeader:
+        if (!hasTextSelection())
+            emit userMentionClicked(Core::Snowflake(idx.data(ChatModel::UserIdRole).toULongLong()));
+        break;
+
+    case Kind::TextCursor:
     case Kind::EmbedDescription:
     case Kind::EmbedFieldName:
     case Kind::EmbedFieldValue:
