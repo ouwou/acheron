@@ -263,7 +263,7 @@ public:
         StickersRole,
         IsPinnedRole,
         IsMentionedRole,
-        // the first message after the last one read when the channel was opened
+        MessageFlagsRole,
         UnreadMarkerRole,
     };
 
@@ -360,6 +360,7 @@ private:
     void refreshRowsShowingSticker(const QUrl &stickerUrl);
     [[nodiscard]] QString embedTitleHtml(const Discord::Embed &embed, const QString &title) const;
     [[nodiscard]] QString embedTextHtml(const Discord::Embed &embed, const QString &text, const Core::Markdown::ParseState &surface) const;
+    void refreshRowsShowingAttachment(const QUrl &proxyUrl);
 
     Core::ImageManager *imageManager;
     QVector<Discord::Message> messages;

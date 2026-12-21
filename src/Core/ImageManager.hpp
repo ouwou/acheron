@@ -64,6 +64,8 @@ public:
 
     [[nodiscard]] bool isCached(const QUrl &url, const QSize &size);
     [[nodiscard]] bool isUnavailable(const ImageRequestKey &key) const;
+    // the media proxy answered 415 for it (e.g. photos over 100 megapixels)
+    [[nodiscard]] bool hasNoPreview(const QUrl &url) const { return noPreview.contains(url); }
     [[nodiscard]] bool willNeverLoad(const ImageRequestKey &key) const;
     [[nodiscard]] QString rawDownloadPath(const QUrl &url, const QSize &size) const;
     void assign(QLabel *label, const QUrl &url, const QSize &size, Snowflake accountId);
@@ -110,6 +112,7 @@ private:
     QHash<ImageRequestKey, qint64> failedAtMs;
     QSet<ImageRequestKey> undecodable;
     QSet<ImageRequestKey> refusedByServer;
+    QSet<QUrl> noPreview;
     QHash<QSize, QPixmap> placeholders;
     QHash<ImageRequestKey, PinGroup> pendingPins;
     QCache<ImageRequestKey, QPixmap> cache;

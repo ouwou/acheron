@@ -295,6 +295,7 @@ struct LayoutContext
 
     // Data from model
     bool showHeader;
+    QString username;
     bool hasSeparator;
     QString htmlContent;
     QList<AttachmentData> attachments;
@@ -316,6 +317,7 @@ bool embedHasVideoArea(const EmbedData &embed);
 bool embedHasPlayableVideo(const EmbedData &embed);
 bool embedIsBareVideo(const EmbedData &embed);
 QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout);
+QList<QRect> embedRemoveRects(const QList<EmbedData> &embeds, const QList<EmbedLayout> &layouts);
 
 MessageLayout calculateMessageLayout(const LayoutContext &ctx);
 
@@ -367,6 +369,7 @@ int hitTestCharIndex(const QAbstractItemView *view, const QModelIndex &index, co
 
 QFont headerNameFont(const QFont &font);
 QFont headerTimeFont(const QFont &font);
+QRect headerNameRect(const MessageLayout &layout, const QFont &font, const QString &username);
 QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QString &time);
 QFont gutterTimeFont(const QFont &font, const QString &widestTime);
 QRect gutterTimeRect(const MessageLayout &layout, const QFont &font);

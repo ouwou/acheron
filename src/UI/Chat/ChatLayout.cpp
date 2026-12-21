@@ -381,6 +381,18 @@ QRect embedShownRect(const EmbedData &embed, const EmbedLayout &layout)
     return mediaOnly ? layout.imagesRect : layout.embedRect;
 }
 
+QList<QRect> embedRemoveRects(const QList<EmbedData> &embeds, const QList<EmbedLayout> &layouts)
+{
+    const int size = 20;
+    QList<QRect> rects;
+    for (int i = 0; i < layouts.size() && i < embeds.size(); ++i) {
+        const QRect embedRect = embedShownRect(embeds[i], layouts[i]);
+        if (!embedRect.isNull())
+            rects.append(QRect(embedRect.right() - size - 4, embedRect.top() + 4, size, size));
+    }
+    return rects;
+}
+
 static QSize embedVideoDisplaySize(const EmbedData &embed)
 {
     if (!embed.videoThumbnail.isNull())
@@ -788,7 +800,7 @@ MessageLayout calculateMessageLayout(const LayoutContext &ctx)
 
     if (layout.showHeader) {
         layout.hitRegions.append({ HitRegion::Kind::Avatar, layout.avatarRect, -1, -1, {} });
-        layout.hitRegions.append({ HitRegion::Kind::UsernameHeader, layout.headerRect, -1, -1, {} });
+        layout.hitRegions.append({ HitRegion::Kind::UsernameHeader, headerNameRect(layout, ctx.font, ctx.username), -1, -1, {} });
     }
 
     if (!ctx.htmlContent.isEmpty()) {
@@ -1229,6 +1241,7 @@ LayoutContext buildContext(const QModelIndex &index, const QFont &font, const QR
     ctx.rowWidth = rowRect.width();
     ctx.rowTop = rowRect.top();
     ctx.showHeader = index.data(ChatModel::ShowHeaderRole).toBool();
+    ctx.username = index.data(ChatModel::UsernameRole).toString();
     ctx.hasSeparator = index.data(ChatModel::DateSeparatorRole).toBool();
     ctx.htmlContent = index.data(ChatModel::HtmlRole).toString();
     ctx.replyData = index.data(ChatModel::ReplyDataRole).value<ReplyData>();
@@ -1381,6 +1394,13 @@ QFont headerTimeFont(const QFont &font)
     QFont light = font;
     light.setWeight(QFont::Light);
     return light;
+}
+
+QRect headerNameRect(const MessageLayout &layout, const QFont &font, const QString &username)
+{
+    QRect rect = layout.headerRect;
+    rect.setWidth(std::min(QFontMetrics(headerNameFont(font)).horizontalAdvance(username), rect.width()));
+    return rect;
 }
 
 QRect headerTimeRect(const MessageLayout &layout, const QFont &font, const QString &username, const QString &time)

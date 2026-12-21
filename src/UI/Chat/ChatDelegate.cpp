@@ -339,6 +339,22 @@ void ChatDelegate::drawEmbedText(QPainter *painter, const ChatLayout::EmbedText 
     painter->restore();
 }
 
+static void paintEmbedRemoveButton(QPainter *painter, const QStyleOptionViewItem &option, const QRect &rect)
+{
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    QColor background = option.palette.window().color();
+    background.setAlpha(220);
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(background);
+    painter->drawEllipse(rect);
+    painter->setPen(QPen(option.palette.text().color(), 1.5, Qt::SolidLine, Qt::RoundCap));
+    const QRectF cross = QRectF(rect).adjusted(6.5, 6.5, -6.5, -6.5);
+    painter->drawLine(cross.topLeft(), cross.bottomRight());
+    painter->drawLine(cross.topRight(), cross.bottomLeft());
+    painter->restore();
+}
+
 static void paintHiddenEmbed(QPainter *painter, const QStyleOptionViewItem &option, const EmbedData &embed, const QRect &rect)
 {
     const QPixmap preview = !embed.thumbnail.isNull() ? embed.thumbnail : !embed.videoThumbnail.isNull() ? embed.videoThumbnail : !embed.images.isEmpty() ? embed.images.first().pixmap : QPixmap();
@@ -966,6 +982,11 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                         footerFm.ascent();
             painter->drawText(footerX, textY, footerText);
         }
+    }
+
+    if (chatView && chatView->hoveredMessageRowAtPaint() == index.row() && chatView->canRemoveEmbeds(index)) {
+        for (const QRect &removeRect : ChatLayout::embedRemoveRects(embeds, layout.embedLayouts))
+            paintEmbedRemoveButton(painter, option, removeRect);
     }
 
     for (const auto &stickerLayout : layout.stickerLayouts) {
