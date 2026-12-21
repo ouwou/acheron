@@ -236,7 +236,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
 
         if (ready.privateChannels.hasValue()) {
             for (const auto &channel : ready.privateChannels.get())
-                readStateManager->registerPrivateChannel(channel, true);
+                readStateManager->registerReadyPrivateChannel(channel);
         }
 
         ownStatusManager->handleReady(client->getSettings());

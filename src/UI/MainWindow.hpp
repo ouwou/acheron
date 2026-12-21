@@ -85,7 +85,7 @@ private slots:
     void onChannelPermissionsChanged(Core::Snowflake channelId);
     void onSplitterMoved();
     void onTotalMentionCountChanged(int count, int previousCount);
-    // channels with unreads open at them (#165)
+    Core::Snowflake unreadJumpTarget(Core::ClientInstance *instance, Core::Snowflake channelId, Core::Snowflake lastReadId) const;
     Core::Snowflake activateChannelReadState(Core::ClientInstance *instance, Core::Snowflake channelId, Core::Snowflake guildId);
     void loadChannelMessages(Core::ClientInstance *instance, Core::Snowflake channelId, Core::Snowflake lastReadId);
     void updateUnreadBar();

@@ -506,12 +506,18 @@ void ReadStateManager::registerChannel(const Discord::Channel &channel, Snowflak
         resourceChannels.remove(channelId);
 }
 
-void ReadStateManager::registerPrivateChannel(const Discord::Channel &channel, bool atReady)
+// discord leaves out the read state of a dm nothing new came into since it was read, the official client guesses its last message (guessAckMessageId)
+void ReadStateManager::registerReadyPrivateChannel(const Discord::Channel &channel)
+{
+    const Snowflake channelId = channel.id.get();
+    if (channel.lastMessageId.hasValue() && !channelReadStates.contains(channelId))
+        entryFor(channelId).lastMessageId = channel.lastMessageId.get();
+    registerPrivateChannel(channel);
+}
+
+void ReadStateManager::registerPrivateChannel(const Discord::Channel &channel)
 {
     Snowflake channelId = channel.id.get();
-
-    if (atReady && channel.lastMessageId.hasValue() && !channelReadStates.contains(channelId))
-        entryFor(channelId).lastMessageId = channel.lastMessageId.get(); // read up to here, locally only
 
     if (channel.isPendingMessageRequest())
         messageRequestChannels.insert(channelId);

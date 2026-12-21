@@ -50,7 +50,6 @@ static void drawHoverHighlight(QPainter *painter, const QStyleOptionViewItem &op
     painter->fillRect(rect, tint);
 }
 
-// a red line with a NEW tag across the top of the first unread message, as the official client
 static void drawUnreadMarker(QPainter *painter, const QStyleOptionViewItem &option, const QRect &rect)
 {
     static const QColor Red(242, 63, 67);
@@ -515,7 +514,7 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
     drawMentionHighlight(painter, option, index, messageRect);
     drawHoverHighlight(painter, option, chatView, index.row(), messageRect);
     drawHighlightFlash(painter, option, chatView, index.row(), option.rect);
-    // half the tag pokes into the gap above, so keep it inside the row
+    // half the tag pokes out above the line, so keep it inside the row
     if (index.data(ChatModel::UnreadMarkerRole).toBool())
         drawUnreadMarker(painter, option, messageRect.adjusted(0, QFontMetrics(option.font).height() / 3, 0, 0));
 

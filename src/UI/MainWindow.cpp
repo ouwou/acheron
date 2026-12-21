@@ -2605,11 +2605,20 @@ void MainWindow::refreshTabReadStates()
 Snowflake MainWindow::activateChannelReadState(Core::ClientInstance *instance, Snowflake channelId, Snowflake guildId)
 {
     auto *readState = instance->readState();
-    const Snowflake lastReadId = readState->hasUnreadOrMentions(channelId) ? readState->effectiveAckId(channelId, guildId)
-                                                                            : Snowflake::Invalid;
-    // opened at its unreads, nothing is marked read until it's scrolled to the bottom
-    readState->setActiveChannel(channelId, !lastReadId.isValid());
+    const Snowflake lastReadId = readState->hasUnreadOrMentions(channelId) ? readState->effectiveAckId(channelId, guildId) : Snowflake::Invalid;
+    const Snowflake jumpTarget = unreadJumpTarget(instance, channelId, lastReadId);
+    readState->setActiveChannel(channelId, !jumpTarget.isValid());
+    chatView->expectUnreadJump(jumpTarget);
     return lastReadId;
+}
+
+// a followed message link opens at that message, and like the official client voice channel chat opens at the bottom
+Snowflake MainWindow::unreadJumpTarget(Core::ClientInstance *instance, Snowflake channelId, Snowflake lastReadId) const
+{
+    if (!lastReadId.isValid() || (pendingLinkJump && pendingLinkJump->channelId == channelId))
+        return Snowflake::Invalid;
+    const auto channel = instance->getChannel(channelId);
+    return channel && channel->isVoice() ? Snowflake::Invalid : lastReadId;
 }
 
 void MainWindow::loadChannelMessages(Core::ClientInstance *instance, Snowflake channelId, Snowflake lastReadId)
@@ -2617,10 +2626,8 @@ void MainWindow::loadChannelMessages(Core::ClientInstance *instance, Snowflake c
     chatModel->setUnreadMarker(lastReadId);
     chatView->hideUnreadBar();
 
-    // a message link being followed opens at that message instead
-    const bool followingLink = pendingLinkJump && pendingLinkJump->channelId == channelId;
-    if (lastReadId.isValid() && !followingLink)
-        chatView->jumpToUnread(lastReadId);
+    if (const Snowflake jumpTarget = unreadJumpTarget(instance, channelId, lastReadId); jumpTarget.isValid())
+        chatView->jumpToUnread(jumpTarget);
     else
         instance->messages()->requestLoadChannel(channelId);
 }

@@ -46,13 +46,12 @@ struct ChatCursor
     }
 };
 
-// across the top while a channel opened at its unreads still has some: how many, since when, and mark as read
 class UnreadBar : public QWidget
 {
     Q_OBJECT
 public:
     explicit UnreadBar(QWidget *parent = nullptr);
-    void setSummary(int count, bool more, const QDateTime &since);
+    void setSummary(int count, bool estimated, const QDateTime &since, const Core::MessageTimeFormat &timeFormat);
 
 signals:
     void clicked();
@@ -110,10 +109,11 @@ public:
     void setMessageTimeFormat(const Core::MessageTimeFormat &format);
     [[nodiscard]] const Core::MessageTimeFormat &messageTimeFormat() const { return timeFormat; }
 
-    // loads around the last read message and scrolls to the first unread, without the jump flash
+    // call before switching to the channel, so its empty reset doesn't count as reaching the bottom
+    void expectUnreadJump(Core::Snowflake lastReadId);
     void jumpToUnread(Core::Snowflake lastReadId);
     bool scrollToUnreadMarker();
-    void showUnreadBar(int count, bool more, const QDateTime &since);
+    void showUnreadBar(int count, bool estimated, const QDateTime &since);
     void hideUnreadBar();
 
     // jump flash
@@ -283,6 +283,7 @@ private:
     bool pendingJumpIsUnread = false;
     UnreadBar *unreadBar = nullptr;
     void positionUnreadBar();
+    void jumpToUnreadMarker();
     Core::Snowflake highlightedMessageId = Core::Snowflake::Invalid;
     qreal highlightAlpha = 0.0;
     QSequentialAnimationGroup *highlightAnimation = nullptr;

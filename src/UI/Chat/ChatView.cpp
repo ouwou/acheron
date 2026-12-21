@@ -1,6 +1,5 @@
 #include "ChatView.hpp"
 
-#include <QLocale>
 #include <QMenu>
 #include <QTextDocument>
 #include <QTextCursor>
@@ -148,7 +147,7 @@ ChatView::ChatView(QWidget *parent) : QListView(parent), hoveredRow(-1), hovered
 
     unreadBar = new UnreadBar(this);
     unreadBar->setVisible(false);
-    connect(unreadBar, &UnreadBar::clicked, this, &ChatView::scrollToUnreadMarker);
+    connect(unreadBar, &UnreadBar::clicked, this, &ChatView::jumpToUnreadMarker);
     connect(unreadBar, &UnreadBar::markAsReadClicked, this, &ChatView::markUnreadAsReadRequested);
 
     actionBar = new MessageActionBar(viewport());
@@ -181,9 +180,7 @@ ChatView::ChatView(QWidget *parent) : QListView(parent), hoveredRow(-1), hovered
 
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, &ChatView::onScrollBarValueChanged);
     connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, &ChatView::updateJumpToPresentBar);
-    // the content settling without the scroll position moving can still leave the view at the bottom,
-    // e.g. a channel opened at its unreads whose messages all fit; only ever turns it on, so following
-    // the bottom as images grow is left to the scroll handling
+    // the content can settle at the bottom without the scroll position moving, e.g. unreads that all fit
     connect(verticalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int max) {
         if (!atBottom && verticalScrollBar()->value() >= max && modelAtLatest())
             setAtBottom(true);
@@ -785,7 +782,13 @@ void ChatView::onModelReset()
     anchorIndex = QPersistentModelIndex();
 
     auto *chatModel = qobject_cast<ChatModel *>(model());
-    // an unread jump's anchor is the last read message, which may be gone; any unread after it will do
+    // the channel switch's empty reset, the unread page is still on its way
+    if (pendingJumpIsUnread && chatModel && chatModel->rowCount() == 0) {
+        updateJumpToPresentBar();
+        return;
+    }
+
+    // the last read message may be gone, any unread after it will do
     bool hasJumpTarget = pendingJumpMessageId.isValid() && chatModel &&
                          (pendingJumpIsUnread ? chatModel->firstRowAfter(pendingJumpMessageId) >= 0
                                               : chatModel->rowForMessage(pendingJumpMessageId) >= 0);
@@ -815,7 +818,7 @@ void ChatView::onAtLatestChanged(bool atLatest)
 {
     if (atLatest) {
         updateScrollState();
-        // and once the rows that brought it are laid out
+        // again once the new rows are laid out
         QTimer::singleShot(0, this, [this] {
             auto *bar = verticalScrollBar();
             if (!atBottom && bar->value() >= bar->maximum() && modelAtLatest())
@@ -884,10 +887,9 @@ void ChatView::onDataChanged(const QModelIndex &topLeft, const QModelIndex &bott
 
 void ChatView::setAtBottom(bool value)
 {
-    // being at the bottom is passed on even when it hasn't changed: opening a channel tells the read
-    // state it isn't at the bottom yet, while this view may still be at the bottom of the last one,
-    // and the unreads would then wait for a scroll (the receiver ignores a repeat)
-    if (atBottom == value && !value)
+    // nothing is the bottom until a pending unread jump has scrolled
+    value = value && !pendingJumpIsUnread;
+    if (atBottom == value)
         return;
     atBottom = value;
     emit atBottomChanged(value);
@@ -962,7 +964,26 @@ void ChatView::jumpToMessage(Core::Snowflake messageId)
         return;
 
     pendingJumpMessageId = messageId;
+    pendingJumpIsUnread = false;
     emit jumpRequested(messageId);
+}
+
+void ChatView::expectUnreadJump(Core::Snowflake lastReadId)
+{
+    if (lastReadId.isValid()) {
+        pendingJumpMessageId = lastReadId;
+        pendingJumpIsUnread = true;
+        setAtBottom(false);
+    } else if (std::exchange(pendingJumpIsUnread, false)) {
+        pendingJumpMessageId = Core::Snowflake::Invalid;
+    }
+}
+
+void ChatView::jumpToUnreadMarker()
+{
+    auto *chatModel = qobject_cast<ChatModel *>(model());
+    if (chatModel && !scrollToUnreadMarker())
+        jumpToUnread(chatModel->unreadMarker());
 }
 
 void ChatView::jumpToUnread(Core::Snowflake lastReadId)
@@ -984,20 +1005,18 @@ bool ChatView::scrollToUnreadMarker()
     if (row < 0)
         return false;
 
-    // the first unread near the top, a little of what was already read above it
     scrollTo(chatModel->index(row, 0), QAbstractItemView::PositionAtTop);
     auto *bar = verticalScrollBar();
-    // when everything from the first unread down already fits on screen, stay at the bottom: all of
-    // it is in view, so it's read (moving up for context would leave it unread until a scroll)
+    // all of it fits, so stay at the bottom where it counts as read
     if (bar->value() >= bar->maximum())
         return true;
     bar->setValue(bar->value() - viewport()->height() / 6);
     return true;
 }
 
-void ChatView::showUnreadBar(int count, bool more, const QDateTime &since)
+void ChatView::showUnreadBar(int count, bool estimated, const QDateTime &since)
 {
-    unreadBar->setSummary(count, more, since);
+    unreadBar->setSummary(count, estimated, since, timeFormat);
     positionUnreadBar();
     unreadBar->raise();
     unreadBar->show();
@@ -1352,13 +1371,14 @@ UnreadBar::UnreadBar(QWidget *parent) : QWidget(parent)
     connect(&Core::Theme::Manager::instance(), &Core::Theme::Manager::themeChanged, this, &UnreadBar::applyTheme);
 }
 
-void UnreadBar::setSummary(int count, bool more, const QDateTime &since)
+void UnreadBar::setSummary(int count, bool estimated, const QDateTime &since, const Core::MessageTimeFormat &timeFormat)
 {
-    const QString amount = more ? tr("%1+").arg(count) : QString::number(count);
-    const QString text = count == 1 && !more ? tr("1 new message") : tr("%1 new messages").arg(amount);
-    label->setText(since.isValid()
-                           ? tr("%1 since %2").arg(text, QLocale::system().toString(since.toLocalTime(), QLocale::ShortFormat))
-                           : text);
+    const QString time = timeFormat.markdownTimestamp(since, QStringLiteral("t"));
+    const QString amount = estimated ? tr("%1+ new messages").arg(count) : count == 1 ? tr("1 new message") : tr("%1 new messages").arg(count);
+    if (since.toLocalTime().date() == QDate::currentDate())
+        label->setText(tr("%1 since %2").arg(amount, time));
+    else
+        label->setText(tr("%1 since %2 on %3").arg(amount, time, timeFormat.markdownTimestamp(since, QStringLiteral("D"))));
 }
 
 void UnreadBar::mousePressEvent(QMouseEvent *event)
