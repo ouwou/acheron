@@ -15,9 +15,10 @@ enum class Sound {
     UserJoin,
     UserLeave,
     Disconnect,
+    Message, // a new direct message, outside any call
 };
 
-inline constexpr Sound ALL_SOUNDS[] = { Sound::UserJoin, Sound::UserLeave, Sound::Disconnect };
+inline constexpr Sound ALL_SOUNDS[] = { Sound::UserJoin, Sound::UserLeave, Sound::Disconnect, Sound::Message };
 
 inline constexpr float OFFICIAL_SOUND_GAIN = 0.4f;
 inline constexpr int MAX_OTHERS_FOR_JOIN_LEAVE_SOUNDS = 25; // the official client's limit
