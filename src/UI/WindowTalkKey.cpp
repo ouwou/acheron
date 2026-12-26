@@ -2,6 +2,7 @@
 
 #include <QGuiApplication>
 #include <QKeyEvent>
+#include <QMouseEvent>
 
 namespace Acheron {
 namespace UI {
@@ -15,18 +16,23 @@ WindowTalkKey::WindowTalkKey(QObject *parent) : QObject(parent)
     });
 }
 
-void WindowTalkKey::setKey(const QKeySequence &wanted)
+void WindowTalkKey::setKey(const TalkKey &wanted)
 {
-    if (wanted == sequence)
+    if (wanted == talkKey)
         return;
     setHeld(false);
-    if (sequence.isEmpty())
+    if (talkKey.isEmpty())
         qGuiApp->installEventFilter(this);
-    sequence = wanted;
-    if (sequence.isEmpty()) {
+    talkKey = wanted;
+    key = 0;
+    modifiers = {};
+    if (talkKey.isEmpty()) {
         qGuiApp->removeEventFilter(this);
         return;
     }
+    const QKeySequence &sequence = talkKey.key;
+    if (sequence.isEmpty())
+        return; // a mouse button
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
     key = sequence[0].key();
     modifiers = sequence[0].keyboardModifiers();
@@ -38,7 +44,11 @@ void WindowTalkKey::setKey(const QKeySequence &wanted)
 
 bool WindowTalkKey::eventFilter(QObject *watched, QEvent *event)
 {
-    if (event->type() == QEvent::KeyPress) {
+    if (talkKey.button != Qt::NoButton) {
+        const bool pressed = event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick;
+        if ((pressed || event->type() == QEvent::MouseButtonRelease) && static_cast<QMouseEvent *>(event)->button() == talkKey.button)
+            setHeld(pressed);
+    } else if (event->type() == QEvent::KeyPress) {
         const auto *press = static_cast<QKeyEvent *>(event);
         // more modifiers than asked for are fine: shift may be held for something else
         if (!held && !press->isAutoRepeat() && press->key() == key && (press->modifiers() & modifiers) == modifiers) {

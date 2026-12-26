@@ -5,6 +5,7 @@
 #include "Core/Audio/VolumeCurve.hpp"
 #include "UI/AdvancedToggle.hpp"
 #include "UI/GlobalHotkeys.hpp"
+#include "UI/TalkKey.hpp"
 #include "UI/VolumeMeter.hpp"
 
 #include <QCheckBox>
@@ -18,6 +19,8 @@
 #include <QHBoxLayout>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSlider>
 #include <QUrl>
@@ -39,6 +42,48 @@ constexpr int MIN_OPUS_BITRATE_KBPS = 8;
 constexpr int MAX_OPUS_BITRATE_KBPS = 510;
 constexpr int MAX_OPUS_COMPLEXITY = 10;
 constexpr int MAX_PACKET_LOSS_PERCENT = 100;
+
+// a key box that also takes a mouse button
+class TalkKeyEdit : public QKeySequenceEdit
+{
+public:
+    TalkKeyEdit(const TalkKey &talkKey, QWidget *parent) : QKeySequenceEdit(talkKey.key, parent), box(findChild<QLineEdit *>())
+    {
+        setToolTip(VoicePage::tr("Press a key here, or the middle mouse button or one on its side"));
+        if (box) {
+            box->installEventFilter(this);
+            showButton(talkKey);
+        }
+    }
+
+    std::function<void(const TalkKey &)> onButton;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == box && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease)) {
+            const TalkKey pressed = TalkKey::fromButton(static_cast<QMouseEvent *>(event)->button());
+            if (!pressed.isEmpty()) {
+                if (event->type() == QEvent::MouseButtonPress) {
+                    clear();
+                    showButton(pressed);
+                    onButton(pressed);
+                }
+                return true; // on X11 the middle button would paste
+            }
+        }
+        return QKeySequenceEdit::eventFilter(watched, event);
+    }
+
+private:
+    void showButton(const TalkKey &talkKey)
+    {
+        if (talkKey.button != Qt::NoButton)
+            box->setText(talkKey.buttonName());
+    }
+
+    QLineEdit *box;
+};
 
 QFormLayout *newForm()
 {
@@ -323,16 +368,30 @@ void VoicePage::addHotkeySettings(QFormLayout *form)
         auto *row = new QWidget(this);
         auto *rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(0, 0, 0, 0);
-        auto *edit = new QKeySequenceEdit(QKeySequence::fromString(settings.*field, QKeySequence::PortableText), row);
+        const bool isTalkKey = field == &VoiceSettings::pushToTalkHotkey;
+        QKeySequenceEdit *edit;
+        if (isTalkKey) {
+            auto *talkEdit = new TalkKeyEdit(TalkKey::fromString(settings.*field), row);
+            talkEdit->onButton = [this, field](const TalkKey &pressed) {
+                settings.*field = pressed.toString();
+                updatePushToTalkRows();
+                settings.saveAndApply();
+            };
+            edit = talkEdit;
+        } else {
+            edit = new QKeySequenceEdit(QKeySequence::fromString(settings.*field, QKeySequence::PortableText), row);
+        }
         auto *clear = new QPushButton(tr("Clear"), row);
         rowLayout->addWidget(edit, 1);
         rowLayout->addWidget(clear);
         form->addRow(label, row);
-        if (field == &VoiceSettings::pushToTalkHotkey)
+        if (isTalkKey)
             pushToTalkRows.append(row);
 
         connect(edit, &QKeySequenceEdit::editingFinished, this, [this, edit, field] {
             QKeySequence chosen = edit->keySequence();
+            if (chosen.isEmpty())
+                return; // Clear does that, and a mouse button isn't in the sequence
             if (chosen.count() > 1) { // one key with its modifiers, not a chord
                 chosen = QKeySequence(chosen[0]);
                 edit->setKeySequence(chosen);
@@ -367,7 +426,9 @@ void VoicePage::addHotkeySettings(QFormLayout *form)
     global->setChecked(settings.globalHotkeys);
     QString keyRule = tr("Keys need Ctrl, Alt or the Windows/Command key unless they're F-keys, so typing elsewhere isn't affected.");
     if (GlobalHotkeys::talkKeyCanBeAny())
-        keyRule += QLatin1Char(' ') + tr("Push to talk can be any key, other programs still get it.");
+        keyRule += QLatin1Char(' ') + tr("Push to talk can be any key or a spare mouse button, other programs still get it.");
+    else
+        keyRule += QLatin1Char(' ') + tr("A mouse button for push to talk only works in Acheron's own window.");
     global->setToolTip(keyRule);
     form->addRow(global);
     connect(global, &QCheckBox::toggled, this, [this](bool enabled) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TalkKey.hpp"
+
 #include <QAbstractNativeEventFilter>
 #include <QKeySequence>
 #include <QObject>
@@ -24,7 +26,8 @@ namespace UI {
 // same key, and it also needs the release, so where the platform can it's only listened to:
 //   Windows  raw input
 //   X11      XInput 2 raw events
-// macOS and Wayland only offer the ways above, which report the release too.
+// These see mouse buttons too. macOS and Wayland only offer the ways above, for keys, which report
+// the release too.
 class GlobalHotkeys : public QObject, public QAbstractNativeEventFilter
 {
     Q_OBJECT
@@ -40,7 +43,7 @@ public:
     ~GlobalHotkeys() override;
 
     // an empty sequence removes the action's hotkey; only the first key of a sequence is used
-    void setHotkeys(const QKeySequence &mute, const QKeySequence &deafen, const QKeySequence &talk);
+    void setHotkeys(const QKeySequence &mute, const QKeySequence &deafen, const TalkKey &talk);
 
     // Wayland: the desktop asks the user about the keys, so they're bound once, not per call
     [[nodiscard]] static bool confirmedByDesktop();
@@ -65,6 +68,7 @@ private:
     struct Platform;
     std::unique_ptr<Platform> platform;
     std::array<QKeySequence, ActionCount> keys;
+    Qt::MouseButton talkButton = Qt::NoButton;
     bool talkKeyHeld = false;
 };
 

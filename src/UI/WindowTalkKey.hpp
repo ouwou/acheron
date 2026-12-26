@@ -1,12 +1,13 @@
 #pragma once
 
-#include <QKeySequence>
+#include "TalkKey.hpp"
+
 #include <QObject>
 
 namespace Acheron {
 namespace UI {
 
-// the push-to-talk key while one of Acheron's own windows has focus. A shortcut only tells when a
+// the push-to-talk key or mouse button while one of Acheron's own windows has focus. A shortcut only tells when a
 // key goes down, and this also has to know when it's let go.
 class WindowTalkKey : public QObject
 {
@@ -14,7 +15,7 @@ class WindowTalkKey : public QObject
 public:
     explicit WindowTalkKey(QObject *parent = nullptr);
 
-    void setKey(const QKeySequence &sequence); // empty stops watching
+    void setKey(const TalkKey &key); // empty stops watching
 
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -24,7 +25,7 @@ signals:
 private:
     void setHeld(bool nowHeld);
 
-    QKeySequence sequence;
+    TalkKey talkKey;
     int key = 0;
     Qt::KeyboardModifiers modifiers;
     bool held = false;

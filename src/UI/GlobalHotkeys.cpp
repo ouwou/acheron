@@ -114,12 +114,29 @@ UINT virtualKey(int key)
     return 0;
 }
 
+struct RawButton
+{
+    int virtualKey;
+    USHORT down;
+    USHORT up;
+};
+
+RawButton rawButton(Qt::MouseButton button)
+{
+    switch (button) {
+    case Qt::MiddleButton: return { VK_MBUTTON, RI_MOUSE_MIDDLE_BUTTON_DOWN, RI_MOUSE_MIDDLE_BUTTON_UP };
+    case Qt::BackButton: return { VK_XBUTTON1, RI_MOUSE_BUTTON_4_DOWN, RI_MOUSE_BUTTON_4_UP };
+    case Qt::ForwardButton: return { VK_XBUTTON2, RI_MOUSE_BUTTON_5_DOWN, RI_MOUSE_BUTTON_5_UP };
+    default: return {};
+    }
+}
+
 bool isDown(int virtualKeyCode)
 {
     return GetAsyncKeyState(virtualKeyCode) & 0x8000;
 }
 
-// listens to one key with raw input, which leaves it to the program it was meant for
+// listens to one key or mouse button with raw input, which leaves it to the program it was meant for
 class RawKeyListener
 {
 public:
@@ -140,13 +157,18 @@ public:
         stop();
         key = virtualKey(parts.key);
         modifiers = parts.modifiers;
-        if (!key || !createWindow())
-            return false;
-        const RAWINPUTDEVICE keyboard{ 0x01, 0x06, RIDEV_INPUTSINK, window };
-        if (RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard)))
-            return true;
+        return key && listen(KeyboardUsage);
+    }
+
+    // the mouse is only listened to for a mouse button: there's no asking for less than all of it,
+    // movement included
+    bool start(Qt::MouseButton mouseButton)
+    {
         stop();
-        return false;
+        button = rawButton(mouseButton);
+        key = UINT(button.virtualKey);
+        modifiers = {};
+        return key && listen(MouseUsage);
     }
 
     void stop()
@@ -154,8 +176,8 @@ public:
         setHeld(false);
         if (!window)
             return;
-        const RAWINPUTDEVICE keyboard{ 0x01, 0x06, RIDEV_REMOVE, nullptr };
-        RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
+        const RAWINPUTDEVICE device{ 0x01, usage, RIDEV_REMOVE, nullptr };
+        RegisterRawInputDevices(&device, 1, sizeof(device));
         DestroyWindow(window);
         window = nullptr;
     }
@@ -163,6 +185,20 @@ public:
 private:
     static constexpr const wchar_t *WindowClass = L"AcheronTalkKey";
     static constexpr int StillHeldCheckMs = 250;
+    static constexpr USHORT MouseUsage = 0x02;
+    static constexpr USHORT KeyboardUsage = 0x06;
+
+    bool listen(USHORT deviceUsage)
+    {
+        if (!createWindow())
+            return false;
+        usage = deviceUsage;
+        const RAWINPUTDEVICE device{ 0x01, usage, RIDEV_INPUTSINK, window };
+        if (RegisterRawInputDevices(&device, 1, sizeof(device)))
+            return true;
+        stop();
+        return false;
+    }
 
     bool createWindow()
     {
@@ -186,6 +222,8 @@ private:
             const UINT read = GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER));
             if (read != UINT(-1) && input.header.dwType == RIM_TYPEKEYBOARD)
                 self->onKey(input.data.keyboard.VKey, !(input.data.keyboard.Flags & RI_KEY_BREAK));
+            else if (read != UINT(-1) && input.header.dwType == RIM_TYPEMOUSE)
+                self->onMouse(input.data.mouse.usButtonFlags);
         }
         return DefWindowProcW(window, message, wParam, lParam);
     }
@@ -194,6 +232,14 @@ private:
     {
         if (changedKey == key && (!pressed || modifiersDown()))
             setHeld(pressed);
+    }
+
+    void onMouse(USHORT flags)
+    {
+        if (flags & button.down)
+            setHeld(true);
+        if (flags & button.up)
+            setHeld(false);
     }
 
     bool modifiersDown() const
@@ -220,7 +266,9 @@ private:
 
     GlobalHotkeys *hotkeys;
     HWND window = nullptr;
-    UINT key = 0;
+    USHORT usage = 0;
+    UINT key = 0; // for a mouse button, its virtual key
+    RawButton button{};
     Qt::KeyboardModifiers modifiers;
     bool held = false;
     QTimer stillHeld;
@@ -275,14 +323,16 @@ struct GlobalHotkeys::Platform
         return true;
     }
 
-    void setAll(GlobalHotkeys *, const std::array<QKeySequence, ActionCount> &keys)
+    void setAll(GlobalHotkeys *, const std::array<QKeySequence, ActionCount> &keys, Qt::MouseButton talkButton)
     {
         for (int action : { int(Action::ToggleMute), int(Action::ToggleDeafen) }) {
             remove(action);
             if (auto parts = splitKey(keys[action]))
                 add(action, *parts);
         }
-        if (auto parts = splitAnyKey(keys[int(Action::PushToTalk)]))
+        if (talkButton != Qt::NoButton)
+            talkKey.start(talkButton);
+        else if (auto parts = splitAnyKey(keys[int(Action::PushToTalk)]))
             talkKey.start(*parts);
         else
             talkKey.stop();
@@ -398,7 +448,7 @@ struct GlobalHotkeys::Platform
 
     bool filter(GlobalHotkeys *, const QByteArray &, void *) { return false; }
 
-    void setAll(GlobalHotkeys *self, const std::array<QKeySequence, ActionCount> &keys)
+    void setAll(GlobalHotkeys *self, const std::array<QKeySequence, ActionCount> &keys, Qt::MouseButton)
     {
         for (int action = 0; action < ActionCount; ++action) {
             remove(action);
@@ -485,7 +535,17 @@ uint16_t x11Modifiers(Qt::KeyboardModifiers modifiers)
 }
 
 #ifdef ACHERON_HOTKEYS_XINPUT
-// listens to one key with XInput 2 raw events, which leave it to the program it was meant for (a
+uint32_t x11Button(Qt::MouseButton button)
+{
+    switch (button) {
+    case Qt::MiddleButton: return 2;
+    case Qt::BackButton: return 8; // 4 to 7 are the wheel
+    case Qt::ForwardButton: return 9;
+    default: return 0;
+    }
+}
+
+// listens to one key or mouse button with XInput 2 raw events, which leave it to the program it was meant for (a
 // grab would even hold back every other key until it's let go). On a connection of its own, to
 // stay out of the way of what Qt asks XInput for.
 class RawKeyListener
@@ -496,31 +556,21 @@ public:
 
     bool start(const KeyParts &parts)
     {
-        stop();
-        connection = xcb_connect(nullptr, nullptr);
-        const xcb_query_extension_reply_t *extension =
-                xcb_connection_has_error(connection) ? nullptr : xcb_get_extension_data(connection, &xcb_input_id);
-        const quint32 keysym = keysymFor(parts.key);
-        key = extension && extension->present && keysym ? keycodeFor(connection, keysym) : 0;
-        if (!key || !supportsRawEvents()) {
-            stop();
+        if (!connect())
             return false;
-        }
-        opcode = extension->major_opcode;
+        const quint32 keysym = keysymFor(parts.key);
+        key = keysym ? keycodeFor(connection, keysym) : 0;
         modifiers = x11Modifiers(parts.modifiers);
-        root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+        return listen(XCB_INPUT_RAW_KEY_PRESS, XCB_INPUT_XI_EVENT_MASK_RAW_KEY_PRESS | XCB_INPUT_XI_EVENT_MASK_RAW_KEY_RELEASE);
+    }
 
-        struct
-        {
-            xcb_input_event_mask_t header{ XCB_INPUT_DEVICE_ALL_MASTER, 1 };
-            uint32_t mask = XCB_INPUT_XI_EVENT_MASK_RAW_KEY_PRESS | XCB_INPUT_XI_EVENT_MASK_RAW_KEY_RELEASE;
-        } select;
-        xcb_input_xi_select_events(connection, root, 1, &select.header);
-        xcb_flush(connection);
-
-        notifier = std::make_unique<QSocketNotifier>(xcb_get_file_descriptor(connection), QSocketNotifier::Read);
-        QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [this] { readEvents(); });
-        return true;
+    bool start(Qt::MouseButton button)
+    {
+        if (!connect())
+            return false;
+        key = x11Button(button);
+        modifiers = 0;
+        return listen(XCB_INPUT_RAW_BUTTON_PRESS, XCB_INPUT_XI_EVENT_MASK_RAW_BUTTON_PRESS | XCB_INPUT_XI_EVENT_MASK_RAW_BUTTON_RELEASE);
     }
 
     void stop()
@@ -533,6 +583,43 @@ public:
     }
 
 private:
+    bool connect()
+    {
+        stop();
+        connection = xcb_connect(nullptr, nullptr);
+        const xcb_query_extension_reply_t *extension =
+                xcb_connection_has_error(connection) ? nullptr : xcb_get_extension_data(connection, &xcb_input_id);
+        if (!extension || !extension->present || !supportsRawEvents()) {
+            stop();
+            return false;
+        }
+        opcode = extension->major_opcode;
+        return true;
+    }
+
+    bool listen(uint16_t pressEvent, uint32_t events)
+    {
+        if (!key) {
+            stop();
+            return false;
+        }
+        pressType = pressEvent;
+        root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+
+        struct
+        {
+            xcb_input_event_mask_t header{ XCB_INPUT_DEVICE_ALL_MASTER, 1 };
+            uint32_t mask = 0;
+        } select;
+        select.mask = events;
+        xcb_input_xi_select_events(connection, root, 1, &select.header);
+        xcb_flush(connection);
+
+        notifier = std::make_unique<QSocketNotifier>(xcb_get_file_descriptor(connection), QSocketNotifier::Read);
+        QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [this] { readEvents(); });
+        return true;
+    }
+
     bool supportsRawEvents() const
     {
         xcb_input_xi_query_version_reply_t *version =
@@ -547,8 +634,9 @@ private:
         while (xcb_generic_event_t *event = xcb_poll_for_event(connection)) {
             const auto *generic = reinterpret_cast<xcb_ge_generic_event_t *>(event);
             if ((event->response_type & ~0x80) == XCB_GE_GENERIC && generic->extension == opcode) {
+                // laid out the same for a button
                 const auto *raw = reinterpret_cast<xcb_input_raw_key_press_event_t *>(event);
-                const bool pressed = generic->event_type == XCB_INPUT_RAW_KEY_PRESS;
+                const bool pressed = generic->event_type == pressType;
                 if (raw->detail == key && (held || !pressed || modifiersDown()))
                     setHeld(pressed);
             }
@@ -585,7 +673,8 @@ private:
     xcb_connection_t *connection = nullptr;
     xcb_window_t root = 0;
     uint8_t opcode = 0;
-    uint32_t key = 0;
+    uint32_t key = 0; // the keycode, or the button's number
+    uint16_t pressType = 0;
     uint16_t modifiers = 0;
     bool held = false;
     std::unique_ptr<QSocketNotifier> notifier;
@@ -749,7 +838,7 @@ struct GlobalHotkeys::Platform
         return false;
     }
 
-    void setAll(GlobalHotkeys *, const std::array<QKeySequence, ActionCount> &keys)
+    void setAll(GlobalHotkeys *, const std::array<QKeySequence, ActionCount> &keys, Qt::MouseButton talkButton)
     {
 #ifdef ACHERON_HOTKEYS_X11
         if (connection) {
@@ -760,7 +849,9 @@ struct GlobalHotkeys::Platform
             }
             xcb_flush(connection);
 #ifdef ACHERON_HOTKEYS_XINPUT
-            if (auto parts = splitAnyKey(keys[int(Action::PushToTalk)]))
+            if (talkButton != Qt::NoButton)
+                talkKey->start(talkButton);
+            else if (auto parts = splitAnyKey(keys[int(Action::PushToTalk)]))
                 talkKey->start(*parts);
             else
                 talkKey->stop();
@@ -780,6 +871,7 @@ struct GlobalHotkeys::Platform
         }
 #endif
         Q_UNUSED(keys);
+        Q_UNUSED(talkButton);
     }
 };
 
@@ -793,7 +885,7 @@ GlobalHotkeys::GlobalHotkeys(QObject *parent) : QObject(parent), platform(std::m
 GlobalHotkeys::~GlobalHotkeys()
 {
     QCoreApplication::instance()->removeNativeEventFilter(this);
-    platform->setAll(this, {});
+    platform->setAll(this, {}, Qt::NoButton);
 }
 
 bool GlobalHotkeys::confirmedByDesktop()
@@ -812,14 +904,15 @@ bool GlobalHotkeys::talkKeyCanBeAny()
 #endif
 }
 
-void GlobalHotkeys::setHotkeys(const QKeySequence &mute, const QKeySequence &deafen, const QKeySequence &talk)
+void GlobalHotkeys::setHotkeys(const QKeySequence &mute, const QKeySequence &deafen, const TalkKey &talk)
 {
-    const std::array<QKeySequence, ActionCount> wanted{ mute, deafen, talk };
-    if (wanted == keys)
+    const std::array<QKeySequence, ActionCount> wanted{ mute, deafen, talk.key };
+    if (wanted == keys && talk.button == talkButton)
         return;
     keys = wanted;
+    talkButton = talk.button;
     release(int(Action::PushToTalk)); // a key that's no longer watched is never seen let go
-    platform->setAll(this, keys);
+    platform->setAll(this, keys, talkButton);
 }
 
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)

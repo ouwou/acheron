@@ -2502,9 +2502,8 @@ void MainWindow::applyVoiceHotkeys()
     const QKeySequence deafen = QKeySequence::fromString(settings.deafenHotkey, QKeySequence::PortableText);
     muteShortcut->setShortcut(mute);
     deafenShortcut->setShortcut(deafen);
-    const QKeySequence talk = settings.pushToTalk ? QKeySequence::fromString(settings.pushToTalkHotkey, QKeySequence::PortableText)
-                                                  : QKeySequence();
-    windowTalkKey->setKey(instanceInVoice() ? talk : QKeySequence());
+    const TalkKey talk = settings.pushToTalk ? TalkKey::fromString(settings.pushToTalkHotkey) : TalkKey();
+    windowTalkKey->setKey(instanceInVoice() ? talk : TalkKey());
     // outside a call the keys are left to other programs, except where the desktop asks the user
     // to confirm them, which shouldn't happen on every call
     const bool wanted = settings.globalHotkeys && (instanceInVoice() || GlobalHotkeys::confirmedByDesktop());
