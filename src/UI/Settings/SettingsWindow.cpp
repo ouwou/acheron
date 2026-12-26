@@ -1,5 +1,6 @@
 #include "SettingsWindow.hpp"
 
+#include "AboutPage.hpp"
 #include "AppearancePage.hpp"
 #include "GeneralPage.hpp"
 #include "StatusPage.hpp"
@@ -66,6 +67,7 @@ void SettingsWindow::setupUi()
 #ifdef ACHERON_HAVE_VIDEO
     addPage(tr("Video"), new VideoPage(this));
 #endif
+    addPage(tr("About"), new AboutPage(this));
 
     categoryList->setCurrentRow(0);
 
