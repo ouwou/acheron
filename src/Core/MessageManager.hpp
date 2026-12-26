@@ -52,6 +52,7 @@ public:
     [[nodiscard]] QString markdownHtml(const QString &text, const Markdown::ParseState &surface, Markdown::HtmlLayout layout = Markdown::HtmlLayout::Blocks) const;
     [[nodiscard]] QString channelTopicHtml(const QString &topic, Snowflake channelId, Markdown::HtmlLayout layout = Markdown::HtmlLayout::Blocks) const;
     [[nodiscard]] QString profileBioHtml(const QString &bio) const;
+    void prepareForDisplay(Discord::Message &msg) { parseMessageContent(msg); } // for messages fetched outside a channel view
 
     void requestLoadChannel(Snowflake channelId);
     void requestLoadHistory(Snowflake channelId, Snowflake beforeId);
