@@ -331,8 +331,9 @@ else()
 endif()
 target_precompile_headers(${PROJECT_NAME} PUBLIC src/pch.h)
 
-# global hotkeys for the voice toggles (UI/GlobalHotkeys.cpp): Carbon on macOS; on Linux an X11 key
-# grab needs libxcb and Wayland's GlobalShortcuts portal needs Qt DBus, each optional
+# global hotkeys for the voice toggles and push-to-talk (UI/GlobalHotkeys.cpp): Carbon on macOS; on
+# Linux an X11 key grab needs libxcb, X11 push-to-talk libxcb-xinput, and Wayland's GlobalShortcuts
+# portal Qt DBus, each optional
 if(ENABLE_VOICE)
     if(APPLE)
         target_link_libraries(${PROJECT_NAME} PRIVATE "-framework Carbon")
@@ -343,6 +344,11 @@ if(ENABLE_VOICE)
             if(TARGET PkgConfig::HOTKEYS_XCB)
                 target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::HOTKEYS_XCB)
                 target_compile_definitions(${PROJECT_NAME} PRIVATE ACHERON_HOTKEYS_XCB)
+            endif()
+            pkg_check_modules(HOTKEYS_XINPUT QUIET IMPORTED_TARGET xcb-xinput)
+            if(TARGET PkgConfig::HOTKEYS_XCB AND TARGET PkgConfig::HOTKEYS_XINPUT)
+                target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::HOTKEYS_XINPUT)
+                target_compile_definitions(${PROJECT_NAME} PRIVATE ACHERON_HOTKEYS_XINPUT)
             endif()
         endif()
         find_package(Qt${QT_VERSION_MAJOR} QUIET COMPONENTS DBus)

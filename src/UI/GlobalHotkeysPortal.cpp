@@ -52,6 +52,8 @@ GlobalHotkeysPortal::GlobalHotkeysPortal(QObject *parent) : QObject(parent)
     qDBusRegisterMetaType<PortalShortcutList>();
     QDBusConnection::sessionBus().connect(PortalService, PortalPath, ShortcutsInterface, QStringLiteral("Activated"), this,
                                           SLOT(onActivated(QDBusObjectPath, QString, qulonglong, QVariantMap)));
+    QDBusConnection::sessionBus().connect(PortalService, PortalPath, ShortcutsInterface, QStringLiteral("Deactivated"), this,
+                                          SLOT(onDeactivated(QDBusObjectPath, QString, qulonglong, QVariantMap)));
 }
 
 GlobalHotkeysPortal::~GlobalHotkeysPortal()
@@ -145,6 +147,12 @@ void GlobalHotkeysPortal::onActivated(const QDBusObjectPath &session, const QStr
 {
     if (!sessionPath.isEmpty() && session.path() == sessionPath)
         emit activated(id);
+}
+
+void GlobalHotkeysPortal::onDeactivated(const QDBusObjectPath &session, const QString &id, qulonglong, const QVariantMap &)
+{
+    if (!sessionPath.isEmpty() && session.path() == sessionPath)
+        emit deactivated(id);
 }
 
 void GlobalHotkeysPortal::closeSession()

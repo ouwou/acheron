@@ -31,11 +31,13 @@ public:
 
 signals:
     void activated(const QString &id);
+    void deactivated(const QString &id);
 
 private slots:
     void onSessionCreated(uint response, const QVariantMap &results);
     void onBound(uint response, const QVariantMap &results);
     void onActivated(const QDBusObjectPath &session, const QString &id, qulonglong timestamp, const QVariantMap &options);
+    void onDeactivated(const QDBusObjectPath &session, const QString &id, qulonglong timestamp, const QVariantMap &options);
 
 private:
     QString requestPath(const QString &token) const;

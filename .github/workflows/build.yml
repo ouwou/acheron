@@ -467,7 +467,7 @@ jobs:
         if: matrix.video == 'ON'
         run: |
           sudo apt-get install -y libavfilter-dev libavdevice-dev libpipewire-0.3-dev \
-            libxcb1-dev libxcb-randr0-dev libxcb-composite0-dev
+            libxcb1-dev libxcb-randr0-dev libxcb-composite0-dev libxcb-xinput-dev
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -582,7 +582,7 @@ jobs:
           sudo apt-get install -y ccache libcurl4-openssl-dev libsecret-1-dev zlib1g-dev \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-shape0 libxcb-xkb1 libxkbcommon-x11-0 \
-            libxcb1-dev libxcb-randr0-dev libxcb-composite0-dev libpipewire-0.3-dev
+            libxcb1-dev libxcb-randr0-dev libxcb-composite0-dev libxcb-xinput-dev libpipewire-0.3-dev
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4

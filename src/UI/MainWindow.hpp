@@ -17,6 +17,7 @@
 #include "TabBar/TabBar.hpp"
 #ifndef ACHERON_NO_VOICE
 #include "GlobalHotkeys.hpp"
+#include "WindowTalkKey.hpp"
 #endif
 #include "GuildSettings/GuildSettingsSection.hpp"
 #include "Discord/Client.hpp"
@@ -152,6 +153,7 @@ private:
     void openVoiceSettings();
     void applyVoiceHotkeys();
     void runVoiceHotkey(GlobalHotkeys::Action action);
+    void updateTalkKeyHeld();
 #endif
     void onLiveParticipantHoverChanged(const QModelIndex &proxyIndex);
     void onWatchStreamRequested(const QModelIndex &proxyIndex);
@@ -285,6 +287,9 @@ private:
     QAction *muteShortcut = nullptr;
     QAction *deafenShortcut = nullptr;
     GlobalHotkeys *globalHotkeys = nullptr;
+    WindowTalkKey *windowTalkKey = nullptr;
+    bool talkKeyHeldGlobally = false;
+    bool talkKeyHeldInWindow = false;
     qint64 lastVoiceHotkeyMs[GlobalHotkeys::ActionCount] = {};
     CallView *ensureCallView(Core::ClientInstance *instance);
     void removeCallView(Core::Snowflake accountId);

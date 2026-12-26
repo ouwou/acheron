@@ -110,7 +110,7 @@ void AudioPipeline::stop()
     audioBackend = nullptr;
 
     isSpeaking = false;
-    msSinceVoice = VOICE_HOLD_MS;
+    msSinceVoice = LONG_SILENT_MS;
 
     qCDebug(LogVoice) << "Audio pipeline stopped";
 }
@@ -134,7 +134,7 @@ void AudioPipeline::stopCapture()
     if (isSpeaking) {
         sendTrailingSilence();
         isSpeaking = false;
-        msSinceVoice = VOICE_HOLD_MS;
+        msSinceVoice = LONG_SILENT_MS;
         emit speakingChanged(false);
     }
 }
@@ -301,6 +301,20 @@ void AudioPipeline::setAutomaticGainControlEnabled(bool enabled)
     automaticGainControlEnabled = enabled;
 }
 
+void AudioPipeline::setPushToTalk(bool enabled, int releaseMs)
+{
+    pushToTalkReleaseMs = releaseMs;
+    if (enabled == pushToTalk)
+        return;
+    pushToTalk = enabled;
+    msSinceVoice = LONG_SILENT_MS;
+}
+
+void AudioPipeline::setTalkKeyHeld(bool held)
+{
+    talkKeyHeld = held;
+}
+
 void AudioPipeline::initializeEncoder()
 {
     encoder = std::make_unique<OpusEncoder>();
@@ -394,8 +408,10 @@ void AudioPipeline::onAudioCaptured(const QByteArray &pcmData)
             automaticGainControl->process(samples + block * NoiseSuppressor::BLOCK_SAMPLES * AUDIO_CHANNELS, AUDIO_CHANNELS, voiceProbs[block]);
     }
 
-    const auto hear = [this](bool voice, int durationMs) { msSinceVoice = voice ? 0 : std::min(msSinceVoice + durationMs, VOICE_HOLD_MS); };
-    if (useRnnoiseVad && voiceProb >= 0.0f) {
+    const auto hear = [this](bool voice, int durationMs) { msSinceVoice = voice ? 0 : std::min(msSinceVoice + durationMs, LONG_SILENT_MS); };
+    if (pushToTalk) {
+        hear(talkKeyHeld, AUDIO_FRAME_DURATION_MS);
+    } else if (useRnnoiseVad && voiceProb >= 0.0f) {
         for (const float blockProb : voiceProbs)
             hear(blockProb > vadProbabilityThreshold, VOICE_BLOCK_MS);
     } else {
@@ -407,7 +423,8 @@ void AudioPipeline::onAudioCaptured(const QByteArray &pcmData)
         rmsThrottleTimer.restart();
     }
 
-    if (msSinceVoice < VOICE_HOLD_MS) {
+    const bool talking = pushToTalk ? msSinceVoice <= pushToTalkReleaseMs : msSinceVoice < VOICE_HOLD_MS;
+    if (talking) {
         if (!isSpeaking) {
             isSpeaking = true;
             emit speakingChanged(true);

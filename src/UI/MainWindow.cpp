@@ -2502,13 +2502,23 @@ void MainWindow::applyVoiceHotkeys()
     const QKeySequence deafen = QKeySequence::fromString(settings.deafenHotkey, QKeySequence::PortableText);
     muteShortcut->setShortcut(mute);
     deafenShortcut->setShortcut(deafen);
+    const QKeySequence talk = settings.pushToTalk ? QKeySequence::fromString(settings.pushToTalkHotkey, QKeySequence::PortableText)
+                                                  : QKeySequence();
+    windowTalkKey->setKey(instanceInVoice() ? talk : QKeySequence());
     // outside a call the keys are left to other programs, except where the desktop asks the user
     // to confirm them, which shouldn't happen on every call
     const bool wanted = settings.globalHotkeys && (instanceInVoice() || GlobalHotkeys::confirmedByDesktop());
     if (wanted)
-        globalHotkeys->setHotkeys(mute, deafen);
+        globalHotkeys->setHotkeys(mute, deafen, talk);
     else
-        globalHotkeys->setHotkeys({}, {});
+        globalHotkeys->setHotkeys({}, {}, {});
+}
+
+void MainWindow::updateTalkKeyHeld()
+{
+    // either may see the key and the other not, depending on the platform and what has focus
+    if (ClientInstance *instance = instanceInVoice())
+        instance->voice()->setTalkKeyHeld(talkKeyHeldGlobally || talkKeyHeldInWindow);
 }
 
 void MainWindow::runVoiceHotkey(GlobalHotkeys::Action action)
@@ -3019,6 +3029,15 @@ void MainWindow::setupMenu()
 
     globalHotkeys = new GlobalHotkeys(this);
     connect(globalHotkeys, &GlobalHotkeys::activated, this, &MainWindow::runVoiceHotkey);
+    connect(globalHotkeys, &GlobalHotkeys::talkKeyHeldChanged, this, [this](bool held) {
+        talkKeyHeldGlobally = held;
+        updateTalkKeyHeld();
+    });
+    windowTalkKey = new WindowTalkKey(this);
+    connect(windowTalkKey, &WindowTalkKey::heldChanged, this, [this](bool held) {
+        talkKeyHeldInWindow = held;
+        updateTalkKeyHeld();
+    });
     connect(Core::Audio::VoiceSettingsNotifier::instance(), &Core::Audio::VoiceSettingsNotifier::changed, this, &MainWindow::applyVoiceHotkeys);
     applyVoiceHotkeys();
 #endif

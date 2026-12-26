@@ -34,12 +34,16 @@ struct VoiceSettings
     QString muteHotkey = QStringLiteral("Ctrl+Shift+M");
     QString deafenHotkey = QStringLiteral("Ctrl+Shift+D");
     bool globalHotkeys = true; // also while another program has focus
+    bool pushToTalk = false; // instead of sending when there's voice
+    QString pushToTalkHotkey;
+    int pushToTalkReleaseMs = 20;
     bool joinLeaveSounds = true;
 
     [[nodiscard]] static VoiceSettings load();
     void saveAndApply() const;
 
     static constexpr int MAX_VAD_THRESHOLD = 2000;
+    static constexpr int MAX_PUSH_TO_TALK_RELEASE_MS = 2000;
 };
 
 class VoiceSettingsNotifier : public QObject

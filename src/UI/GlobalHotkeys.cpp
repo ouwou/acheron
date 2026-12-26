@@ -2,8 +2,10 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
+#include <QTimer>
 
 #include <optional>
+#include <utility>
 
 #if defined(Q_OS_WIN)
 #ifndef NOMINMAX
@@ -17,6 +19,10 @@
 #define ACHERON_HOTKEYS_X11
 #include <xcb/xcb.h>
 #include <cstdlib>
+#ifdef ACHERON_HOTKEYS_XINPUT
+#include <QSocketNotifier>
+#include <xcb/xinput.h>
+#endif
 #endif
 #ifdef ACHERON_HOTKEYS_PORTAL
 #include "GlobalHotkeysPortal.hpp"
@@ -34,7 +40,7 @@ struct KeyParts
     Qt::KeyboardModifiers modifiers;
 };
 
-std::optional<KeyParts> splitKey(const QKeySequence &sequence)
+std::optional<KeyParts> splitAnyKey(const QKeySequence &sequence)
 {
     if (sequence.isEmpty())
         return std::nullopt;
@@ -45,6 +51,16 @@ std::optional<KeyParts> splitKey(const QKeySequence &sequence)
     const int combined = sequence[0];
     KeyParts parts{ combined & ~int(Qt::KeyboardModifierMask), Qt::KeyboardModifiers(combined & int(Qt::KeyboardModifierMask)) };
 #endif
+    return parts;
+}
+
+// a key that may be taken away from other programs
+std::optional<KeyParts> splitKey(const QKeySequence &sequence)
+{
+    const auto split = splitAnyKey(sequence);
+    if (!split)
+        return std::nullopt;
+    const KeyParts &parts = *split;
     // a bare letter or digit grabbed system-wide would stop it from being typed anywhere
     const bool functionKey = parts.key >= Qt::Key_F1 && parts.key <= Qt::Key_F35;
     const bool hasModifier = parts.modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
@@ -82,6 +98,7 @@ UINT virtualKey(int key)
     case Qt::Key_Pause: return VK_PAUSE;
     case Qt::Key_Print: return VK_SNAPSHOT;
     case Qt::Key_ScrollLock: return VK_SCROLL;
+    case Qt::Key_CapsLock: return VK_CAPITAL;
     case Qt::Key_Escape: return VK_ESCAPE;
     case Qt::Key_Tab: return VK_TAB;
     case Qt::Key_Backspace: return VK_BACK;
@@ -97,11 +114,126 @@ UINT virtualKey(int key)
     return 0;
 }
 
+bool isDown(int virtualKeyCode)
+{
+    return GetAsyncKeyState(virtualKeyCode) & 0x8000;
+}
+
+// listens to one key with raw input, which leaves it to the program it was meant for
+class RawKeyListener
+{
+public:
+    explicit RawKeyListener(GlobalHotkeys *hotkeys) : hotkeys(hotkeys)
+    {
+        // the release never arrives if the screen locks or an admin's window takes focus meanwhile,
+        // and the mic mustn't stay open
+        QObject::connect(&stillHeld, &QTimer::timeout, &stillHeld, [this] {
+            if (!isDown(int(key)))
+                setHeld(false);
+        });
+    }
+
+    ~RawKeyListener() { stop(); }
+
+    bool start(const KeyParts &parts)
+    {
+        stop();
+        key = virtualKey(parts.key);
+        modifiers = parts.modifiers;
+        if (!key || !createWindow())
+            return false;
+        const RAWINPUTDEVICE keyboard{ 0x01, 0x06, RIDEV_INPUTSINK, window };
+        if (RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard)))
+            return true;
+        stop();
+        return false;
+    }
+
+    void stop()
+    {
+        setHeld(false);
+        if (!window)
+            return;
+        const RAWINPUTDEVICE keyboard{ 0x01, 0x06, RIDEV_REMOVE, nullptr };
+        RegisterRawInputDevices(&keyboard, 1, sizeof(keyboard));
+        DestroyWindow(window);
+        window = nullptr;
+    }
+
+private:
+    static constexpr const wchar_t *WindowClass = L"AcheronTalkKey";
+    static constexpr int StillHeldCheckMs = 250;
+
+    bool createWindow()
+    {
+        WNDCLASSW windowClass{};
+        windowClass.lpfnWndProc = &RawKeyListener::onMessage;
+        windowClass.hInstance = GetModuleHandleW(nullptr);
+        windowClass.lpszClassName = WindowClass;
+        RegisterClassW(&windowClass); // fails harmlessly from the second time on
+        window = CreateWindowExW(0, WindowClass, nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, windowClass.hInstance, nullptr);
+        if (window)
+            SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        return window;
+    }
+
+    static LRESULT CALLBACK onMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+    {
+        auto *self = reinterpret_cast<RawKeyListener *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (message == WM_INPUT && self) {
+            RAWINPUT input;
+            UINT size = sizeof(input);
+            const UINT read = GetRawInputData(reinterpret_cast<HRAWINPUT>(lParam), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER));
+            if (read != UINT(-1) && input.header.dwType == RIM_TYPEKEYBOARD)
+                self->onKey(input.data.keyboard.VKey, !(input.data.keyboard.Flags & RI_KEY_BREAK));
+        }
+        return DefWindowProcW(window, message, wParam, lParam);
+    }
+
+    void onKey(UINT changedKey, bool pressed)
+    {
+        if (changedKey == key && (!pressed || modifiersDown()))
+            setHeld(pressed);
+    }
+
+    bool modifiersDown() const
+    {
+        return (!(modifiers & Qt::ControlModifier) || isDown(VK_CONTROL)) &&
+               (!(modifiers & Qt::ShiftModifier) || isDown(VK_SHIFT)) &&
+               (!(modifiers & Qt::AltModifier) || isDown(VK_MENU)) &&
+               (!(modifiers & Qt::MetaModifier) || isDown(VK_LWIN) || isDown(VK_RWIN));
+    }
+
+    void setHeld(bool nowHeld)
+    {
+        if (nowHeld == held)
+            return;
+        held = nowHeld;
+        if (held) {
+            stillHeld.start(StillHeldCheckMs);
+            hotkeys->trigger(int(GlobalHotkeys::Action::PushToTalk));
+        } else {
+            stillHeld.stop();
+            hotkeys->release(int(GlobalHotkeys::Action::PushToTalk));
+        }
+    }
+
+    GlobalHotkeys *hotkeys;
+    HWND window = nullptr;
+    UINT key = 0;
+    Qt::KeyboardModifiers modifiers;
+    bool held = false;
+    QTimer stillHeld;
+};
+
 } // namespace
 
 struct GlobalHotkeys::Platform
 {
     std::array<bool, ActionCount> registered{};
+    RawKeyListener talkKey;
+
+    explicit Platform(GlobalHotkeys *self) : talkKey(self) { }
 
     bool add(int action, const KeyParts &parts)
     {
@@ -145,11 +277,15 @@ struct GlobalHotkeys::Platform
 
     void setAll(GlobalHotkeys *, const std::array<QKeySequence, ActionCount> &keys)
     {
-        for (int action = 0; action < ActionCount; ++action) {
+        for (int action : { int(Action::ToggleMute), int(Action::ToggleDeafen) }) {
             remove(action);
             if (auto parts = splitKey(keys[action]))
                 add(action, *parts);
         }
+        if (auto parts = splitAnyKey(keys[int(Action::PushToTalk)]))
+            talkKey.start(*parts);
+        else
+            talkKey.stop();
     }
 };
 
@@ -199,12 +335,17 @@ int macKeyCode(int key)
     }
 }
 
-OSStatus onHotkeyPressed(EventHandlerCallRef, EventRef event, void *data)
+OSStatus onHotkey(EventHandlerCallRef, EventRef event, void *data)
 {
     EventHotKeyID id;
     if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, nullptr, sizeof(id), nullptr, &id) == noErr &&
-        id.signature == HotkeySignature)
-        static_cast<GlobalHotkeys *>(data)->trigger(int(id.id) - 1);
+        id.signature == HotkeySignature) {
+        auto *hotkeys = static_cast<GlobalHotkeys *>(data);
+        if (GetEventKind(event) == kEventHotKeyReleased)
+            hotkeys->release(int(id.id) - 1);
+        else
+            hotkeys->trigger(int(id.id) - 1);
+    }
     return noErr;
 }
 
@@ -214,6 +355,8 @@ struct GlobalHotkeys::Platform
 {
     EventHandlerRef handler = nullptr;
     std::array<EventHotKeyRef, ActionCount> refs{};
+
+    explicit Platform(GlobalHotkeys *) { }
 
     ~Platform()
     {
@@ -229,8 +372,8 @@ struct GlobalHotkeys::Platform
         if (code < 0)
             return false;
         if (!handler) {
-            const EventTypeSpec pressed{ kEventClassKeyboard, kEventHotKeyPressed };
-            InstallEventHandler(GetApplicationEventTarget(), &onHotkeyPressed, 1, &pressed, self, &handler);
+            const EventTypeSpec events[] = { { kEventClassKeyboard, kEventHotKeyPressed }, { kEventClassKeyboard, kEventHotKeyReleased } };
+            InstallEventHandler(GetApplicationEventTarget(), &onHotkey, 2, events, self, &handler);
         }
         // Qt's Control is the Command key on macOS, and its Meta is Control
         UInt32 modifiers = 0;
@@ -291,6 +434,7 @@ quint32 keysymFor(int key)
     case Qt::Key_Pause: return 0xff13;
     case Qt::Key_Print: return 0xff61;
     case Qt::Key_ScrollLock: return 0xff14;
+    case Qt::Key_CapsLock: return 0xffe5;
     case Qt::Key_Escape: return 0xff1b;
     case Qt::Key_Tab: return 0xff09;
     case Qt::Key_Backspace: return 0xff08;
@@ -303,7 +447,161 @@ quint32 keysymFor(int key)
     return 0;
 }
 
+#ifdef ACHERON_HOTKEYS_X11
+xcb_keycode_t keycodeFor(xcb_connection_t *connection, quint32 keysym)
+{
+    const xcb_setup_t *setup = xcb_get_setup(connection);
+    const int count = setup->max_keycode - setup->min_keycode + 1;
+    xcb_get_keyboard_mapping_reply_t *reply = xcb_get_keyboard_mapping_reply(
+            connection, xcb_get_keyboard_mapping(connection, setup->min_keycode, uint8_t(count)), nullptr);
+    if (!reply)
+        return 0;
+    xcb_keycode_t found = 0;
+    const xcb_keysym_t *keysyms = xcb_get_keyboard_mapping_keysyms(reply);
+    const int length = xcb_get_keyboard_mapping_keysyms_length(reply);
+    const int perKeycode = qMax(1, int(reply->keysyms_per_keycode));
+    for (int i = 0; i < length; ++i) {
+        if (keysyms[i] == keysym) {
+            found = xcb_keycode_t(setup->min_keycode + i / perKeycode);
+            break;
+        }
+    }
+    std::free(reply);
+    return found;
+}
+
+uint16_t x11Modifiers(Qt::KeyboardModifiers modifiers)
+{
+    uint16_t mask = 0;
+    if (modifiers & Qt::ShiftModifier)
+        mask |= XCB_MOD_MASK_SHIFT;
+    if (modifiers & Qt::ControlModifier)
+        mask |= XCB_MOD_MASK_CONTROL;
+    if (modifiers & Qt::AltModifier)
+        mask |= XCB_MOD_MASK_1;
+    if (modifiers & Qt::MetaModifier)
+        mask |= XCB_MOD_MASK_4;
+    return mask;
+}
+
+#ifdef ACHERON_HOTKEYS_XINPUT
+// listens to one key with XInput 2 raw events, which leave it to the program it was meant for (a
+// grab would even hold back every other key until it's let go). On a connection of its own, to
+// stay out of the way of what Qt asks XInput for.
+class RawKeyListener
+{
+public:
+    explicit RawKeyListener(GlobalHotkeys *hotkeys) : hotkeys(hotkeys) { }
+    ~RawKeyListener() { stop(); }
+
+    bool start(const KeyParts &parts)
+    {
+        stop();
+        connection = xcb_connect(nullptr, nullptr);
+        const xcb_query_extension_reply_t *extension =
+                xcb_connection_has_error(connection) ? nullptr : xcb_get_extension_data(connection, &xcb_input_id);
+        const quint32 keysym = keysymFor(parts.key);
+        key = extension && extension->present && keysym ? keycodeFor(connection, keysym) : 0;
+        if (!key || !supportsRawEvents()) {
+            stop();
+            return false;
+        }
+        opcode = extension->major_opcode;
+        modifiers = x11Modifiers(parts.modifiers);
+        root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+
+        struct
+        {
+            xcb_input_event_mask_t header{ XCB_INPUT_DEVICE_ALL_MASTER, 1 };
+            uint32_t mask = XCB_INPUT_XI_EVENT_MASK_RAW_KEY_PRESS | XCB_INPUT_XI_EVENT_MASK_RAW_KEY_RELEASE;
+        } select;
+        xcb_input_xi_select_events(connection, root, 1, &select.header);
+        xcb_flush(connection);
+
+        notifier = std::make_unique<QSocketNotifier>(xcb_get_file_descriptor(connection), QSocketNotifier::Read);
+        QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [this] { readEvents(); });
+        return true;
+    }
+
+    void stop()
+    {
+        setHeld(false);
+        notifier.reset();
+        if (connection)
+            xcb_disconnect(connection);
+        connection = nullptr;
+    }
+
+private:
+    bool supportsRawEvents() const
+    {
+        xcb_input_xi_query_version_reply_t *version =
+                xcb_input_xi_query_version_reply(connection, xcb_input_xi_query_version(connection, 2, 2), nullptr);
+        const bool supported = version && version->major_version >= 2;
+        std::free(version);
+        return supported;
+    }
+
+    void readEvents()
+    {
+        while (xcb_generic_event_t *event = xcb_poll_for_event(connection)) {
+            const auto *generic = reinterpret_cast<xcb_ge_generic_event_t *>(event);
+            if ((event->response_type & ~0x80) == XCB_GE_GENERIC && generic->extension == opcode) {
+                const auto *raw = reinterpret_cast<xcb_input_raw_key_press_event_t *>(event);
+                const bool pressed = generic->event_type == XCB_INPUT_RAW_KEY_PRESS;
+                if (raw->detail == key && (held || !pressed || modifiersDown()))
+                    setHeld(pressed);
+            }
+            std::free(event);
+        }
+        if (xcb_connection_has_error(connection)) {
+            notifier->setEnabled(false);
+            setHeld(false);
+        }
+    }
+
+    bool modifiersDown() const
+    {
+        if (!modifiers)
+            return true;
+        xcb_query_pointer_reply_t *pointer = xcb_query_pointer_reply(connection, xcb_query_pointer(connection, root), nullptr);
+        const bool down = pointer && (pointer->mask & modifiers) == modifiers;
+        std::free(pointer);
+        return down;
+    }
+
+    void setHeld(bool nowHeld)
+    {
+        if (nowHeld == held)
+            return;
+        held = nowHeld;
+        if (held)
+            hotkeys->trigger(int(GlobalHotkeys::Action::PushToTalk));
+        else
+            hotkeys->release(int(GlobalHotkeys::Action::PushToTalk));
+    }
+
+    GlobalHotkeys *hotkeys;
+    xcb_connection_t *connection = nullptr;
+    xcb_window_t root = 0;
+    uint8_t opcode = 0;
+    uint32_t key = 0;
+    uint16_t modifiers = 0;
+    bool held = false;
+    std::unique_ptr<QSocketNotifier> notifier;
+};
+#endif
+
+#endif
+
 #ifdef ACHERON_HOTKEYS_PORTAL
+// in the order of GlobalHotkeys::Action
+const QStringList &portalActions()
+{
+    static const QStringList ids{ QStringLiteral("toggle-mute"), QStringLiteral("toggle-deafen"), QStringLiteral("push-to-talk") };
+    return ids;
+}
+
 // the shortcut spec's trigger text the portal takes, e.g. CTRL+SHIFT+m
 QString portalTrigger(const QKeySequence &sequence)
 {
@@ -350,6 +648,9 @@ struct GlobalHotkeys::Platform
     xcb_connection_t *connection = nullptr;
     xcb_window_t root = 0;
     std::array<Grab, ActionCount> grabs{};
+#ifdef ACHERON_HOTKEYS_XINPUT
+    std::unique_ptr<RawKeyListener> talkKey;
+#endif
 #endif
 #ifdef ACHERON_HOTKEYS_PORTAL
     GlobalHotkeysPortal *portal = nullptr;
@@ -364,15 +665,17 @@ struct GlobalHotkeys::Platform
                 connection = x11->connection();
                 if (connection)
                     root = xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+#ifdef ACHERON_HOTKEYS_XINPUT
+                talkKey = std::make_unique<RawKeyListener>(self);
+#endif
             }
         }
 #endif
 #ifdef ACHERON_HOTKEYS_PORTAL
         if (platformName.startsWith(QLatin1String("wayland")) && GlobalHotkeysPortal::available()) {
             portal = new GlobalHotkeysPortal(self);
-            QObject::connect(portal, &GlobalHotkeysPortal::activated, self, [self](const QString &id) {
-                self->trigger(id == QLatin1String("toggle-deafen") ? int(Action::ToggleDeafen) : int(Action::ToggleMute));
-            });
+            QObject::connect(portal, &GlobalHotkeysPortal::activated, self, [self](const QString &id) { self->trigger(portalActions().indexOf(id)); });
+            QObject::connect(portal, &GlobalHotkeysPortal::deactivated, self, [self](const QString &id) { self->release(portalActions().indexOf(id)); });
         }
 #endif
         Q_UNUSED(self);
@@ -388,43 +691,13 @@ struct GlobalHotkeys::Platform
     }
 
 #ifdef ACHERON_HOTKEYS_X11
-    xcb_keycode_t keycodeFor(quint32 keysym) const
-    {
-        const xcb_setup_t *setup = xcb_get_setup(connection);
-        const int count = setup->max_keycode - setup->min_keycode + 1;
-        xcb_get_keyboard_mapping_reply_t *reply = xcb_get_keyboard_mapping_reply(
-                connection, xcb_get_keyboard_mapping(connection, setup->min_keycode, uint8_t(count)), nullptr);
-        if (!reply)
-            return 0;
-        xcb_keycode_t found = 0;
-        const xcb_keysym_t *keysyms = xcb_get_keyboard_mapping_keysyms(reply);
-        const int length = xcb_get_keyboard_mapping_keysyms_length(reply);
-        const int perKeycode = qMax(1, int(reply->keysyms_per_keycode));
-        for (int i = 0; i < length; ++i) {
-            if (keysyms[i] == keysym) {
-                found = xcb_keycode_t(setup->min_keycode + i / perKeycode);
-                break;
-            }
-        }
-        std::free(reply);
-        return found;
-    }
-
     bool grab(int action, const KeyParts &parts)
     {
         const quint32 keysym = keysymFor(parts.key);
-        const xcb_keycode_t keycode = keysym ? keycodeFor(keysym) : 0;
+        const xcb_keycode_t keycode = keysym ? keycodeFor(connection, keysym) : 0;
         if (!keycode)
             return false;
-        uint16_t modifiers = 0;
-        if (parts.modifiers & Qt::ShiftModifier)
-            modifiers |= XCB_MOD_MASK_SHIFT;
-        if (parts.modifiers & Qt::ControlModifier)
-            modifiers |= XCB_MOD_MASK_CONTROL;
-        if (parts.modifiers & Qt::AltModifier)
-            modifiers |= XCB_MOD_MASK_1;
-        if (parts.modifiers & Qt::MetaModifier)
-            modifiers |= XCB_MOD_MASK_4;
+        const uint16_t modifiers = x11Modifiers(parts.modifiers);
 
         bool ok = true;
         for (uint16_t variant : LockVariants) {
@@ -480,12 +753,18 @@ struct GlobalHotkeys::Platform
     {
 #ifdef ACHERON_HOTKEYS_X11
         if (connection) {
-            for (int action = 0; action < ActionCount; ++action) {
+            for (int action : { int(Action::ToggleMute), int(Action::ToggleDeafen) }) {
                 ungrab(action);
                 if (auto parts = splitKey(keys[action]))
                     grab(action, *parts);
             }
             xcb_flush(connection);
+#ifdef ACHERON_HOTKEYS_XINPUT
+            if (auto parts = splitAnyKey(keys[int(Action::PushToTalk)]))
+                talkKey->start(*parts);
+            else
+                talkKey->stop();
+#endif
         }
 #endif
 #ifdef ACHERON_HOTKEYS_PORTAL
@@ -495,6 +774,8 @@ struct GlobalHotkeys::Platform
                 shortcuts.append({ QStringLiteral("toggle-mute"), GlobalHotkeys::tr("Toggle mute"), portalTrigger(keys[int(Action::ToggleMute)]) });
             if (splitKey(keys[int(Action::ToggleDeafen)]))
                 shortcuts.append({ QStringLiteral("toggle-deafen"), GlobalHotkeys::tr("Toggle deafen"), portalTrigger(keys[int(Action::ToggleDeafen)]) });
+            if (!keys[int(Action::PushToTalk)].isEmpty())
+                shortcuts.append({ QStringLiteral("push-to-talk"), GlobalHotkeys::tr("Push to talk"), portalTrigger(keys[int(Action::PushToTalk)]) });
             portal->bind(shortcuts);
         }
 #endif
@@ -504,11 +785,7 @@ struct GlobalHotkeys::Platform
 
 #endif
 
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
-GlobalHotkeys::GlobalHotkeys(QObject *parent) : QObject(parent), platform(std::make_unique<Platform>())
-#else
 GlobalHotkeys::GlobalHotkeys(QObject *parent) : QObject(parent), platform(std::make_unique<Platform>(this))
-#endif
 {
     QCoreApplication::instance()->installNativeEventFilter(this);
 }
@@ -524,12 +801,24 @@ bool GlobalHotkeys::confirmedByDesktop()
     return QGuiApplication::platformName().startsWith(QLatin1String("wayland"));
 }
 
-void GlobalHotkeys::setHotkeys(const QKeySequence &mute, const QKeySequence &deafen)
+bool GlobalHotkeys::talkKeyCanBeAny()
 {
-    const std::array<QKeySequence, ActionCount> wanted{ mute, deafen };
+#if defined(Q_OS_WIN)
+    return true;
+#elif defined(ACHERON_HOTKEYS_X11) && defined(ACHERON_HOTKEYS_XINPUT)
+    return QGuiApplication::platformName() == QLatin1String("xcb");
+#else
+    return false;
+#endif
+}
+
+void GlobalHotkeys::setHotkeys(const QKeySequence &mute, const QKeySequence &deafen, const QKeySequence &talk)
+{
+    const std::array<QKeySequence, ActionCount> wanted{ mute, deafen, talk };
     if (wanted == keys)
         return;
     keys = wanted;
+    release(int(Action::PushToTalk)); // a key that's no longer watched is never seen let go
     platform->setAll(this, keys);
 }
 
@@ -544,8 +833,18 @@ bool GlobalHotkeys::nativeEventFilter(const QByteArray &eventType, void *message
 
 void GlobalHotkeys::trigger(int action)
 {
-    if (action >= 0 && action < ActionCount)
+    if (action == int(Action::PushToTalk)) {
+        if (!std::exchange(talkKeyHeld, true))
+            emit talkKeyHeldChanged(true);
+    } else if (action >= 0 && action < ActionCount) {
         emit activated(Action(action));
+    }
+}
+
+void GlobalHotkeys::release(int action)
+{
+    if (action == int(Action::PushToTalk) && std::exchange(talkKeyHeld, false))
+        emit talkKeyHeldChanged(false);
 }
 
 } // namespace UI
