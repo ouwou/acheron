@@ -22,6 +22,12 @@ const char *const OPUS_COMPLEXITY_KEY = "voice/codec/complexity";
 const char *const OPUS_SIGNAL_TYPE_KEY = "voice/codec/signal_type";
 const char *const OPUS_FEC_KEY = "voice/codec/fec";
 const char *const OPUS_PACKET_LOSS_KEY = "voice/codec/packet_loss";
+const char *const MUTE_HOTKEY_KEY = "voice/hotkeys/mute";
+const char *const DEAFEN_HOTKEY_KEY = "voice/hotkeys/deafen";
+const char *const GLOBAL_HOTKEYS_KEY = "voice/hotkeys/global";
+const char *const PUSH_TO_TALK_KEY = "voice/push_to_talk";
+const char *const PUSH_TO_TALK_HOTKEY_KEY = "voice/hotkeys/push_to_talk";
+const char *const PUSH_TO_TALK_RELEASE_KEY = "voice/push_to_talk_release_ms";
 const char *const JOIN_LEAVE_SOUNDS_KEY = "voice/join_leave_sounds";
 const char *const USER_VOLUMES_GROUP = "voice/user_volumes";
 const char *const USER_MUTES_GROUP = "voice/user_mutes";
@@ -60,6 +66,12 @@ VoiceSettings VoiceSettings::load()
     settings.opusSignalType = stored.value(OPUS_SIGNAL_TYPE_KEY, defaults.opusSignalType).toInt();
     settings.opusFec = stored.value(OPUS_FEC_KEY, defaults.opusFec).toBool();
     settings.opusPacketLossPercent = stored.value(OPUS_PACKET_LOSS_KEY, defaults.opusPacketLossPercent).toInt();
+    settings.muteHotkey = stored.value(MUTE_HOTKEY_KEY, defaults.muteHotkey).toString();
+    settings.deafenHotkey = stored.value(DEAFEN_HOTKEY_KEY, defaults.deafenHotkey).toString();
+    settings.globalHotkeys = stored.value(GLOBAL_HOTKEYS_KEY, defaults.globalHotkeys).toBool();
+    settings.pushToTalk = stored.value(PUSH_TO_TALK_KEY, defaults.pushToTalk).toBool();
+    settings.pushToTalkHotkey = stored.value(PUSH_TO_TALK_HOTKEY_KEY, defaults.pushToTalkHotkey).toString();
+    settings.pushToTalkReleaseMs = stored.value(PUSH_TO_TALK_RELEASE_KEY, defaults.pushToTalkReleaseMs).toInt();
     settings.joinLeaveSounds = stored.value(JOIN_LEAVE_SOUNDS_KEY, defaults.joinLeaveSounds).toBool();
     return settings;
 }
@@ -81,6 +93,12 @@ void VoiceSettings::saveAndApply() const
     stored.setValue(OPUS_SIGNAL_TYPE_KEY, opusSignalType);
     stored.setValue(OPUS_FEC_KEY, opusFec);
     stored.setValue(OPUS_PACKET_LOSS_KEY, opusPacketLossPercent);
+    stored.setValue(MUTE_HOTKEY_KEY, muteHotkey);
+    stored.setValue(DEAFEN_HOTKEY_KEY, deafenHotkey);
+    stored.setValue(GLOBAL_HOTKEYS_KEY, globalHotkeys);
+    stored.setValue(PUSH_TO_TALK_KEY, pushToTalk);
+    stored.setValue(PUSH_TO_TALK_HOTKEY_KEY, pushToTalkHotkey);
+    stored.setValue(PUSH_TO_TALK_RELEASE_KEY, pushToTalkReleaseMs);
     stored.setValue(JOIN_LEAVE_SOUNDS_KEY, joinLeaveSounds);
     VoiceSettingsNotifier *notifier = VoiceSettingsNotifier::instance();
     emit notifier->changed();
