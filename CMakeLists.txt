@@ -241,6 +241,16 @@ elseif(UNIX)
 endif()
 target_link_libraries(${PROJECT_NAME} PRIVATE ${IDLE_MONITOR_LIBS})
 
+# UI/WindowFrameCorrector uses an interface Qt keeps private
+if(WIN32 AND QT_VERSION_MAJOR EQUAL 6)
+    find_package(Qt6 QUIET COMPONENTS GuiPrivate)
+    if(TARGET Qt6::GuiPrivate)
+        target_sources(${PROJECT_NAME} PRIVATE src/UI/WindowFrameCorrector.cpp)
+        target_link_libraries(${PROJECT_NAME} PRIVATE Qt6::GuiPrivate)
+        target_compile_definitions(${PROJECT_NAME} PRIVATE ACHERON_WINDOW_FRAME_CORRECTOR)
+    endif()
+endif()
+
 if(BUILD_TESTS)
     include(tests.cmake)
 endif()

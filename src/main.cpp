@@ -1,5 +1,8 @@
 #include "App.hpp"
 #include "UI/MainWindow.hpp"
+#ifdef ACHERON_WINDOW_FRAME_CORRECTOR
+#include "UI/WindowFrameCorrector.hpp"
+#endif
 #include "Storage/DatabaseManager.hpp"
 #include "Core/Session.hpp"
 #include "Core/Logging.hpp"
@@ -78,6 +81,9 @@ int main(int argc, char *argv[])
 
     App app(argc, argv);
     app.setDesktopFileName("io.github.ouwou.acheron");
+#ifdef ACHERON_WINDOW_FRAME_CORRECTOR
+    UI::WindowFrameCorrector windowFrameCorrector;
+#endif
 
     Core::SingleInstance instance;
     if (!instance.claimOrShowRunning())
