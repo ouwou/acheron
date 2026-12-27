@@ -21,7 +21,11 @@ public:
 
     void saveMessages(const QList<Discord::Message> &messages);
     void saveMessages(const QList<Discord::Message> &messages, QSqlDatabase &db);
-    void markMessageDeleted(Core::Snowflake messageId);
+    enum class Deletion {
+        Hidden = 1,
+        Shown = 2,
+    };
+    void markMessageDeleted(Core::Snowflake messageId, Deletion deletion = Deletion::Hidden);
     void updateMessageContent(const Discord::Message &message);
     void updateReactionsJson(Core::Snowflake messageId, const QString &reactionsJson);
     QString getReactionsJson(Core::Snowflake messageId);

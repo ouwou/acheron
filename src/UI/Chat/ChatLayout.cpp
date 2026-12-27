@@ -183,6 +183,12 @@ static QString editedMarkerText()
     return QCoreApplication::translate("Acheron::UI::ChatLayout", "(edited)");
 }
 
+static QString deletedMarkerHtml()
+{
+    return QStringLiteral(R"(<span style="color: %1"> %2</span>)")
+            .arg(Core::Theme::Manager::instance().color(Core::Theme::Token::ChatError).name(), QCoreApplication::translate("Acheron::UI::ChatLayout", "(deleted)").toHtmlEscaped());
+}
+
 static QString editedMarkerHtml(const QPalette &palette)
 {
     return QStringLiteral(R"(<span style="color: %1"> %2</span>)")
@@ -1255,6 +1261,9 @@ LayoutContext buildContext(const QModelIndex &index, const QFont &font, const QR
     ctx.model = qobject_cast<const ChatModel *>(index.model());
     ctx.messageId = index.data(ChatModel::MessageIdRole).toULongLong();
 
+    if (index.data(ChatModel::IsDeletedRole).toBool())
+        ctx.htmlContent += deletedMarkerHtml();
+    // last, as that's where it's looked for under the mouse
     if (index.data(ChatModel::EditedTimestampRole).toDateTime().isValid())
         ctx.htmlContent += editedMarkerHtml(palette);
 

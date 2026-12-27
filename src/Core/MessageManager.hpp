@@ -83,6 +83,7 @@ signals:
     void messagesReceived(const MessageRequestResult &result);
     void messageErrored(const QString &nonce);
     void messageDeleted(Core::Snowflake channelId, Core::Snowflake messageId);
+    void messageKeptAsDeleted(Core::Snowflake channelId, Core::Snowflake messageId); // instead of messageDeleted
     void membersLearnedFromMessage(Core::Snowflake guildId, const QList<Core::Snowflake> &userIds);
     void attachmentUploadProgress(const QString &nonce, int fileIndex, qint64 sent, qint64 total);
 
@@ -110,6 +111,8 @@ private:
                                                                      const MessageSegments::Run &run,
                                                                      int from, int to);
     void emitReactionUpdate(Discord::Message &msg);
+    [[nodiscard]] bool keepAsDeleted(Snowflake channelId, Snowflake messageId);
+    void addKeptMessages(QList<Discord::Message> &sortedMessages, Snowflake channelId, Snowflake upTo);
 
     struct ReactionChange
     {
@@ -148,6 +151,7 @@ private:
 
     QCache<Snowflake, Discord::Message> messageCache;
     QHash<Snowflake, MessageSegments> segments;
+    QHash<Snowflake, QList<Snowflake>> keptMessages; // deleted ones that are still shown, by channel
     QSet<Snowflake> fetchedChannels;
     QHash<Snowflake, Snowflake> channelStartId; // nothing exists before this message
     QSet<QPair<Snowflake, LoadType>> pagesInFlight;

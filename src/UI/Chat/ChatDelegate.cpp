@@ -68,7 +68,7 @@ static QColor bodyTextColor(const QStyleOptionViewItem &option, const QModelInde
         return Core::Theme::Manager::instance().color(Core::Theme::Token::ChatError);
     if (index.data(ChatModel::IsPendingRole).toBool())
         return option.palette.text().color().lighter(50);
-    if (index.data(ChatModel::IsSystemMessageRole).toBool()) {
+    if (index.data(ChatModel::IsSystemMessageRole).toBool() || index.data(ChatModel::IsDeletedRole).toBool()) {
         QColor color = option.palette.text().color();
         color.setAlpha(140);
         return color;
