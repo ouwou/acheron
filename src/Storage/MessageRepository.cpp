@@ -145,13 +145,14 @@ void MessageRepository::saveMessages(const QList<Discord::Message> &messages, QS
     txn.commit();
 }
 
-void MessageRepository::markMessageDeleted(Core::Snowflake messageId)
+void MessageRepository::markMessageDeleted(Core::Snowflake messageId, Deletion deletion)
 {
     auto db = getDb();
     QSqlQuery q(db);
     q.prepare(R"(
-        UPDATE messages SET deleted = 1 WHERE id = :id
+        UPDATE messages SET deleted = :deleted WHERE id = :id
     )");
+    q.bindValue(":deleted", static_cast<int>(deletion));
     q.bindValue(":id", static_cast<qint64>(messageId));
 
     execLogged(q, "MessageRepository: Mark message deleted");
@@ -216,7 +217,7 @@ std::optional<Discord::Message> MessageRepository::getMessage(Core::Snowflake me
 			   rm.id, rm.channel_id, rm.author_id, rm.content, rm.timestamp, rm.edited_timestamp, rm.type, rm.flags, rm.embeds,
 			   ru.id, ru.username, ru.global_name, ru.avatar, ru.bot,
 			   m.reference_type, m.reference_channel_id, m.reference_guild_id, m.snapshot, rm.reference_type, rm.snapshot,
-			   m.stickers, rm.stickers, m.pinned, m.webhook_id, rm.webhook_id
+			   m.stickers, rm.stickers, m.pinned, m.webhook_id, rm.webhook_id, m.deleted
 		FROM messages m
 		INNER JOIN users u ON m.author_id = u.id
 		LEFT JOIN messages rm ON m.referenced_message_id = rm.id
@@ -246,12 +247,12 @@ QList<Discord::Message> MessageRepository::getMessagesInRange(Core::Snowflake ch
 			   rm.id, rm.channel_id, rm.author_id, rm.content, rm.timestamp, rm.edited_timestamp, rm.type, rm.flags, rm.embeds,
 			   ru.id, ru.username, ru.global_name, ru.avatar, ru.bot,
 			   m.reference_type, m.reference_channel_id, m.reference_guild_id, m.snapshot, rm.reference_type, rm.snapshot,
-			   m.stickers, rm.stickers, m.pinned, m.webhook_id, rm.webhook_id
+			   m.stickers, rm.stickers, m.pinned, m.webhook_id, rm.webhook_id, m.deleted
 		FROM messages m
 		INNER JOIN users u ON m.author_id = u.id
 		LEFT JOIN messages rm ON m.referenced_message_id = rm.id
 		LEFT JOIN users ru ON rm.author_id = ru.id
-		WHERE m.channel_id = :channel_id AND m.id >= :from_id AND m.id <= :to_id AND m.deleted = 0 AND m.context_only = 0
+		WHERE m.channel_id = :channel_id AND m.id >= :from_id AND m.id <= :to_id AND m.deleted <> 1 AND m.context_only = 0
 		ORDER BY m.id ASC
 	)");
 
@@ -317,6 +318,7 @@ Discord::Message MessageRepository::readMessageFromQuery(const QSqlQuery &q)
     // Columns 36-37: m.stickers, rm.stickers
     // Column 38: m.pinned
     // Columns 39-40: m.webhook_id, rm.webhook_id
+    // Column 41: m.deleted
 
     Discord::Message message;
     message.id = static_cast<Core::Snowflake>(q.value(0).toLongLong());
@@ -331,6 +333,7 @@ Discord::Message MessageRepository::readMessageFromQuery(const QSqlQuery &q)
     readReactions(message, q.value(9).toString());
     readStickers(message, q.value(36).toString());
     message.pinned = q.value(38).toBool();
+    message.isDeleted = q.value(41).toInt() == static_cast<int>(Deletion::Shown);
     if (!q.value(39).isNull())
         message.webhookId = static_cast<Core::Snowflake>(q.value(39).toLongLong());
 

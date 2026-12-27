@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QSettings>
 #include <QTimer>
 #include <QUrl>
 
@@ -415,8 +416,13 @@ void MessageManager::onMessageDeleted(const Discord::MessageDelete &event)
     Snowflake channelId = event.channelId.get();
     Snowflake messageId = event.id.get();
 
-    messageCache.remove(messageId);
     pinStore->forgetMessage(channelId, messageId);
+    if (keepAsDeleted(channelId, messageId)) {
+        emit messageKeptAsDeleted(channelId, messageId);
+        return;
+    }
+
+    messageCache.remove(messageId);
 
     if (segments.contains(channelId))
         segments[channelId].remove(messageId);
@@ -424,6 +430,58 @@ void MessageManager::onMessageDeleted(const Discord::MessageDelete &event)
     repo.markMessageDeleted(messageId);
 
     emit messageDeleted(channelId, messageId);
+}
+
+// for as long as Acheron runs, only what it had already received can be kept
+bool MessageManager::keepAsDeleted(Snowflake channelId, Snowflake messageId)
+{
+    if (!QSettings().value("chat/keep_deleted_messages", false).toBool())
+        return false;
+
+    const Discord::Message *known = messageCache.object(messageId);
+    std::optional<Discord::Message> message = known ? std::optional(*known) : repo.getMessage(messageId);
+    // someone's own deletions are on purpose
+    if (!message || message->author->id.get() == client->getMe().id.get())
+        return false;
+
+    if (!known)
+        parseMessageContent(*message);
+    message->isDeleted = true;
+    messageCache.insert(messageId, new Discord::Message(*message));
+    repo.markMessageDeleted(messageId, Storage::MessageRepository::Deletion::Shown);
+    if (!keptMessages[channelId].contains(messageId))
+        keptMessages[channelId].append(messageId);
+    return true;
+}
+
+// Discord leaves them out of what it sends
+void MessageManager::addKeptMessages(QList<Discord::Message> &sortedMessages, Snowflake channelId, Snowflake upTo)
+{
+    if (sortedMessages.isEmpty() || !keptMessages.contains(channelId))
+        return;
+
+    const Snowflake from = sortedMessages.first().id.get();
+    QList<Snowflake> missing;
+    for (Snowflake id : std::as_const(keptMessages[channelId])) {
+        const bool present = std::any_of(sortedMessages.cbegin(), sortedMessages.cend(), [id](const Discord::Message &msg) { return msg.id.get() == id; });
+        if (id < from || id > upTo || present)
+            continue;
+        const Discord::Message *cached = messageCache.object(id);
+        std::optional<Discord::Message> message = cached ? std::optional(*cached) : repo.getMessage(id);
+        if (!message)
+            continue;
+        if (!cached)
+            parseMessageContent(*message);
+        sortedMessages.append(*message);
+        missing.append(id);
+    }
+    if (missing.isEmpty())
+        return;
+
+    const auto byId = [](const Discord::Message &a, const Discord::Message &b) { return a.id.get() < b.id.get(); };
+    std::sort(sortedMessages.begin(), sortedMessages.end(), byId);
+    std::sort(missing.begin(), missing.end());
+    segments[channelId].merge(missing, from, false);
 }
 
 void MessageManager::onMessageSendFailed(const QString &nonce, const QString &error)
@@ -1007,6 +1065,10 @@ void MessageManager::onApiMessagesReceived(const QList<Discord::Message> &messag
         break;
     }
     }
+
+    if (type != LoadType::Created && !sortedMessages.isEmpty())
+        addKeptMessages(sortedMessages, channelId, reachedLatest ? Snowflake::Invalid // which is past every id
+                                                                            : (type == LoadType::History ? anchorId : sortedMessages.last().id.get()));
 
     emit messagesReceived({ .success = true,
                             .type = type,

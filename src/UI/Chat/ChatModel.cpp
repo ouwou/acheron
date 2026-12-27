@@ -866,6 +866,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
         return msg.nonce.hasValue() && pendingNonces.contains(msg.nonce.get());
     case IsErroredRole:
         return msg.nonce.hasValue() && erroredNonces.contains(msg.nonce.get());
+    case IsDeletedRole:
+        return msg.isDeleted;
     case UsernameColorRole:
         return resolveAuthorColor(msg.author.get());
     case MessageIdRole:
@@ -1222,6 +1224,23 @@ void ChatModel::handleMessageDeleted(Snowflake channelId, Snowflake messageId)
             }
             break;
         }
+    }
+}
+
+void ChatModel::handleMessageKeptAsDeleted(Snowflake channelId, Snowflake messageId)
+{
+    if (channelId != currentChannelId)
+        return;
+
+    for (int i = 0; i < messages.size(); i++) {
+        if (messages[i].id != messageId)
+            continue;
+        messages[i].isDeleted = true;
+        sizeCache.remove(messageId);
+        invalidateDocCacheForMessage(messageId);
+        const QModelIndex idx = index(i, 0);
+        emit dataChanged(idx, idx);
+        return;
     }
 }
 

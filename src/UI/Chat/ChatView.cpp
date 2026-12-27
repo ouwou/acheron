@@ -985,6 +985,7 @@ bool ChatView::canShowActionBar(const QModelIndex &index) const
     return index.isValid() &&
            index.row() != editingRow() &&
            !index.data(ChatModel::IsPendingRole).toBool() &&
+           !index.data(ChatModel::IsDeletedRole).toBool() &&
            !index.data(ChatModel::IsErroredRole).toBool();
 }
 
@@ -1401,6 +1402,11 @@ void ChatView::addMessageMenuItems(QMenu &menu, const QModelIndex &index, const 
     }
 
     menu.addSeparator();
+
+    if (index.data(ChatModel::IsDeletedRole).toBool()) { // nothing else works on it
+        addMessageAction(menu, MessageActionBar::Action::CopyId, messageId);
+        return;
+    }
 
     addMessageAction(menu, MessageActionBar::Action::Reply, messageId);
 
