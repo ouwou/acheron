@@ -235,6 +235,8 @@ public:
 
     // partialProto holds whole top-level fields, anything missing inside one is reset
     void patchSettings(const QByteArray &partialProto, SettingsPatchCallback callback);
+    // shown right away, and put back if it can't be saved
+    void saveGuildFolders(const Proto::GuildFolders &folders, SettingsPatchCallback callback);
     void sendPresenceUpdate(const UpdatePresence &presence);
     [[nodiscard]] const User &getMe() const;
     [[nodiscard]] bool isPremium() const;
@@ -470,6 +472,8 @@ private:
     QSet<Snowflake> applicationIconRequests;
 
     Proto::PreloadedUserSettings settings;
+    std::optional<Proto::GuildFolders> savedGuildFolders; // while newer ones are being saved
+    int guildFolderSaves = 0;
     User me;
 
     bool appFocused = true;

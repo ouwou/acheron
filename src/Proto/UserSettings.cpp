@@ -4,6 +4,8 @@
 #include "ProtoWriter.hpp"
 #include "Core/Logging.hpp"
 
+#include <QtEndian>
+
 namespace Acheron {
 namespace Proto {
 
@@ -27,6 +29,15 @@ QByteArray varintValue(uint64_t value)
     return writer.bytes();
 }
 
+// repeated fixed64
+QByteArray packedIds(const QList<Core::Snowflake> &ids)
+{
+    QByteArray packed(ids.size() * 8, Qt::Uninitialized);
+    for (int i = 0; i < ids.size(); ++i)
+        qToLittleEndian<quint64>(ids[i], packed.data() + i * 8);
+    return packed;
+}
+
 } // namespace
 
 GuildFolder GuildFolder::fromProto(ProtoReader &reader)
@@ -34,7 +45,7 @@ GuildFolder GuildFolder::fromProto(ProtoReader &reader)
     GuildFolder folder;
     Tag tag;
 
-    while (reader.readTag(tag)) {
+    for (size_t fieldStart = reader.position(); reader.readTag(tag); fieldStart = reader.position()) {
         switch (tag.fieldNumber) {
         // repeated fixed64 guild_ids
         case 1: {
@@ -95,7 +106,8 @@ GuildFolder GuildFolder::fromProto(ProtoReader &reader)
             break;
         }
         default:
-            reader.skipField(tag.wireType);
+            if (reader.skipField(tag.wireType))
+                folder.unknownFields.append(reader.bytesSince(fieldStart));
             break;
         }
     }
@@ -103,12 +115,25 @@ GuildFolder GuildFolder::fromProto(ProtoReader &reader)
     return folder;
 }
 
+QByteArray GuildFolder::toProto() const
+{
+    ProtoWriter writer;
+    writer.writeBytes(1, packedIds(guildIds));
+    if (id)
+        writer.writeBytes(2, varintValue(static_cast<uint64_t>(*id)));
+    if (name)
+        writer.writeBytes(3, stringValue(*name));
+    if (color)
+        writer.writeBytes(4, varintValue(*color));
+    return writer.bytes() + unknownFields;
+}
+
 GuildFolders GuildFolders::fromProto(ProtoReader &reader)
 {
     GuildFolders guildFolders;
     Tag tag;
 
-    while (reader.readTag(tag)) {
+    for (size_t fieldStart = reader.position(); reader.readTag(tag); fieldStart = reader.position()) {
         switch (tag.fieldNumber) {
         // repeated GuildFolder folders
         case 1: {
@@ -143,12 +168,30 @@ GuildFolders GuildFolders::fromProto(ProtoReader &reader)
             break;
         }
         default:
-            reader.skipField(tag.wireType);
+            if (reader.skipField(tag.wireType))
+                guildFolders.unknownFields.append(reader.bytesSince(fieldStart));
             break;
         }
     }
 
     return guildFolders;
+}
+
+QByteArray GuildFolders::toProto() const
+{
+    ProtoWriter writer;
+    for (const GuildFolder &folder : folders)
+        writer.writeBytes(1, folder.toProto());
+    if (!guildPositions.isEmpty())
+        writer.writeBytes(2, packedIds(guildPositions));
+    return writer.bytes() + unknownFields;
+}
+
+QByteArray GuildFolders::toSettingsPatch() const
+{
+    ProtoWriter writer;
+    writer.writeBytes(14, toProto());
+    return writer.bytes();
 }
 
 CustomStatus CustomStatus::fromProto(ProtoReader &reader)

@@ -9,6 +9,7 @@
 
 #include "Core/Markdown/Parser.hpp"
 #include "Core/MessageReactors.hpp"
+#include "Core/ServerOrder.hpp"
 #include "Emoji/ExpressionPicker.hpp"
 #include "Input/MessageInput.hpp"
 #include "MemberList/MemberListView.hpp"
@@ -133,6 +134,7 @@ private:
     QWidget *buildLeftSide();
     void onRailAccountHomeSelected(Core::Snowflake accountId);
     void onRailAccountHomeClicked(Core::Snowflake accountId);
+    void moveServer(Core::Snowflake accountId, const Core::ServerOrder::Item &moved, const Core::ServerOrder::Item &anchor, Core::ServerOrder::Place place);
     void onRailGuildSelected(Core::Snowflake accountId, Core::Snowflake guildId);
     void onRailGuildClicked(Core::Snowflake accountId, Core::Snowflake guildId);
     void selectInitialRailItem();
