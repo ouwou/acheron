@@ -191,6 +191,7 @@ private slots:
     void onSelfAudioToggled();
     void sendOwnVoiceState(Snowflake guildId, Snowflake channelId);
     void onVoiceStateUpdated(const Discord::VoiceState &event);
+    void learnVoiceMember(const Discord::VoiceState &state);
     void onCallCreated(const Discord::CallCreate &event);
     void onCallDeleted(const Discord::CallDelete &event);
     void onHeartbeatSessionChanged(const Discord::HeartbeatSession &session);

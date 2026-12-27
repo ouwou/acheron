@@ -428,8 +428,32 @@ void ClientInstance::onVoiceStateUpdated(const Discord::VoiceState &event)
         streamPreviewCache->forgetOwner(event.userId.get());
 
 #ifndef ACHERON_NO_VOICE
+    learnVoiceMember(event);
     voiceManager->handleVoiceStateUpdate(event);
 #endif
+}
+
+// so someone who hasn't been seen before has a name in the voice channel
+void ClientInstance::learnVoiceMember(const Discord::VoiceState &state)
+{
+    const Snowflake userId = state.userId.get();
+    if (!state.guildId.hasValue() || !state.channel().isValid())
+        return;
+
+    const Snowflake guildId = state.guildId.get();
+    if (userManager->getMember(guildId, userId))
+        return;
+
+    if (state.member.hasValue() && state.member->user.hasValue()) {
+        userManager->saveMemberWithUser(guildId, state.member.get());
+        return;
+    }
+
+    const auto request = qMakePair(guildId, userId);
+    if (pendingMemberRequests.contains(request))
+        return;
+    pendingMemberRequests.insert(request);
+    client->requestGuildMembers(guildId, { userId });
 }
 
 void ClientInstance::onCallCreated(const Discord::CallCreate &event)

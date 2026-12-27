@@ -931,6 +931,7 @@ struct VoiceState : Core::JsonUtils::JsonObject
     Field<bool> selfVideo;
     Field<bool> suppress;
     Field<QString, true> requestToSpeakTimestamp;
+    Field<Member, true> member;
 
     [[nodiscard]] Core::Snowflake channel() const { return channelId.isNull() ? Core::Snowflake::Invalid : channelId.get(); }
     [[nodiscard]] bool isHeldBy(const QString &gatewaySessionId) const { return gatewaySessionId.isEmpty() || sessionId.get() == gatewaySessionId; }
@@ -950,6 +951,7 @@ struct VoiceState : Core::JsonUtils::JsonObject
         get(obj, "self_video", state.selfVideo);
         get(obj, "suppress", state.suppress);
         get(obj, "request_to_speak_timestamp", state.requestToSpeakTimestamp);
+        get(obj, "member", state.member);
         return state;
     }
 };

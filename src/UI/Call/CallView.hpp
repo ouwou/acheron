@@ -53,6 +53,7 @@ public:
     [[nodiscard]] bool isCompact() const { return !poppedOut && (collapsed || !videoPresent); }
     void setCollapsed(bool value);
     void reveal();
+    void refreshNames(const QList<Core::Snowflake> &userIds);
 
     static constexpr QSize AVATAR_SIZE = QSize(128, 128);
 

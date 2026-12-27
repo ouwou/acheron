@@ -1186,6 +1186,14 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
                                                          instance->accountId());
             });
 
+    connect(instance, &Core::ClientInstance::membersUpdated, this, [this, accountId = instance->accountId()](Snowflake guildId, const QList<Snowflake> &userIds) {
+        channelTreeModel->refreshVoiceParticipants(accountId, guildId, userIds);
+#ifdef ACHERON_HAVE_VIDEO
+        if (CallView *view = callViews.value(accountId))
+            view->refreshNames(userIds);
+#endif
+    });
+
     connect(instance->voice(), &Core::Audio::VoiceManager::participantVoiceStateChanged,
             this, [this, instance](Core::Snowflake channelId, Core::Snowflake userId) {
                 channelTreeModel->updateVoiceParticipantState(channelId, userId,
