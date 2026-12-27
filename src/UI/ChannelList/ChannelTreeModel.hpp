@@ -73,6 +73,9 @@ public:
     void addGuild(const Discord::GatewayGuild &guild, Snowflake accountId);
     void updateGuild(const Discord::Guild &guild, Snowflake accountId);
     void removeGuild(Snowflake accountId, Snowflake guildId);
+    // puts the servers and folders in the order the account's settings have now
+    void updateServerOrder(Snowflake accountId);
+    [[nodiscard]] QList<Snowflake> guildIds(Snowflake accountId) const;
     void addChannel(const Discord::ChannelCreate &event, Snowflake accountId);
     void updateChannel(const Discord::ChannelUpdate &update, Snowflake accountId);
     void deleteChannel(const Discord::ChannelDelete &event, Snowflake accountId);
@@ -124,6 +127,8 @@ private:
     static std::unique_ptr<ChannelNode> makeThreadNode(const Discord::Channel &thread);
     ChannelNode *insertThreadNode(const Discord::Channel &thread, Snowflake accountId, bool temporary = false);
     bool removeChildRow(ChannelNode *parent, ChannelNode *node);
+    void moveChild(ChannelNode *node, ChannelNode *newParent, int row);
+    void arrangeChildren(ChannelNode *parent, int firstRow, const QList<ChannelNode *> &order);
     void resortThread(ChannelNode *node);
     std::unique_ptr<ChannelNode> createFolderNode(const Proto::GuildFolder &folder);
     void placeGuildNode(ChannelNode *accNode, Snowflake guildId, std::unique_ptr<ChannelNode> guildNode, Core::ClientInstance *instance);

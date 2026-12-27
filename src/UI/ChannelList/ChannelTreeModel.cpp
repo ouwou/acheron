@@ -8,6 +8,7 @@
 #include <Core/ForumManager.hpp>
 #include <Core/Presence/PresenceBadge.hpp>
 #include <Core/ReadStateManager.hpp>
+#include <Core/ServerOrder.hpp>
 #include <Core/Logging.hpp>
 #include <Discord/CdnUrls.hpp>
 #include <Discord/Enums.hpp>
@@ -1156,6 +1157,127 @@ void ChannelTreeModel::removeGuild(Snowflake accountId, Snowflake guildId)
 
     if (removeChildRow(parent, guildNode))
         updateNodeAggregates(parent);
+}
+
+// row is the one it ends up in
+void ChannelTreeModel::moveChild(ChannelNode *node, ChannelNode *newParent, int row)
+{
+    ChannelNode *oldParent = node->parent;
+    const QModelIndex index = indexForNode(node);
+    const int from = index.row();
+    const bool isFurtherDown = oldParent == newParent && row > from;
+    if (!beginMoveRows(indexForNode(oldParent), from, from, indexForNode(newParent), isFurtherDown ? row + 1 : row))
+        return; // already there
+
+    auto moved = std::move(oldParent->children[from]);
+    oldParent->children.erase(oldParent->children.begin() + from);
+    moved->parent = newParent;
+    newParent->children.insert(newParent->children.begin() + row, std::move(moved));
+    endMoveRows();
+}
+
+// takes in the nodes that are elsewhere, what isn't in the order ends up after it
+void ChannelTreeModel::arrangeChildren(ChannelNode *parent, int firstRow, const QList<ChannelNode *> &order)
+{
+    for (int i = 0; i < order.size(); ++i) {
+        const int row = firstRow + i;
+        const auto &children = parent->children;
+        if (row < static_cast<int>(children.size()) && children[row].get() == order[i])
+            continue;
+
+        // one that was moved down is moved there, instead of everything it passed up
+        if (row + 1 < static_cast<int>(children.size()) && children[row + 1].get() == order[i]) {
+            const int target = static_cast<int>(order.indexOf(children[row].get()));
+            if (target > i && firstRow + target < static_cast<int>(children.size())) {
+                moveChild(children[row].get(), parent, firstRow + target);
+                continue;
+            }
+        }
+        moveChild(order[i], parent, row);
+    }
+}
+
+void ChannelTreeModel::updateServerOrder(Snowflake accountId)
+{
+    ChannelNode *accNode = accountNodes.value(accountId, nullptr);
+    Core::ClientInstance *instance = session->client(accountId);
+    if (!accNode || !instance)
+        return;
+
+    const QList<Snowflake> shown = guildIds(accountId);
+    if (shown.isEmpty())
+        return;
+    const Proto::GuildFolders wanted = Core::ServerOrder::completed(instance->discord()->getSettings().guildFolders.value_or(Proto::GuildFolders()), shown);
+
+    int firstRow = 0;
+    while (firstRow < static_cast<int>(accNode->children.size()) && accNode->children[firstRow]->type == ChannelNode::Type::DMHeader)
+        ++firstRow;
+
+    QSet<Snowflake> placed;
+    const auto nodesFor = [&](const QList<Snowflake> &ids) {
+        QList<ChannelNode *> nodes;
+        for (Snowflake guildId : ids) {
+            ChannelNode *node = placed.contains(guildId) ? nullptr : findGuildNodeById(guildId, accNode);
+            if (!node)
+                continue;
+            placed.insert(guildId);
+            nodes.append(node);
+        }
+        return nodes;
+    };
+
+    QList<ChannelNode *> order;
+    QList<ChannelNode *> folders;
+    for (const Proto::GuildFolder &entry : wanted.folders) {
+        const QList<ChannelNode *> guilds = nodesFor(entry.guildIds);
+        if (!entry.id.has_value()) {
+            order.append(guilds);
+            continue;
+        }
+        if (guilds.isEmpty())
+            continue;
+
+        ChannelNode *folder = findFolderNodeById(accNode, Snowflake(static_cast<quint64>(*entry.id)));
+        auto fresh = createFolderNode(entry);
+        if (!folder) {
+            folder = fresh.get();
+            insertChildAt(accNode, static_cast<int>(accNode->children.size()), std::move(fresh));
+        } else if (folder->name != fresh->name || folder->folderColor != fresh->folderColor) {
+            folder->name = fresh->name;
+            folder->folderName = fresh->folderName;
+            folder->folderColor = fresh->folderColor;
+            const QModelIndex index = indexForNode(folder);
+            emit dataChanged(index, index, { Qt::DisplayRole, FolderColorRole });
+        }
+        arrangeChildren(folder, 0, guilds);
+        order.append(folder);
+        folders.append(folder);
+    }
+    arrangeChildren(accNode, firstRow, order);
+
+    for (ChannelNode *folder : std::as_const(folders))
+        updateNodeAggregates(folder);
+    for (size_t i = accNode->children.size(); i-- > 0;) {
+        ChannelNode *child = accNode->children[i].get();
+        if (child->type == ChannelNode::Type::Folder && child->children.empty())
+            removeChildRow(accNode, child);
+    }
+}
+
+QList<Snowflake> ChannelTreeModel::guildIds(Snowflake accountId) const
+{
+    QList<Snowflake> ids;
+    const ChannelNode *accNode = accountNodes.value(accountId, nullptr);
+    if (!accNode)
+        return ids;
+    for (const auto &child : accNode->children) {
+        if (child->type == ChannelNode::Type::Server)
+            ids.append(child->id);
+        else if (child->type == ChannelNode::Type::Folder)
+            for (const auto &guild : child->children)
+                ids.append(guild->id);
+    }
+    return ids;
 }
 
 void ChannelTreeModel::placeGuildNode(ChannelNode *accNode, Snowflake guildId,

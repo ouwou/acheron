@@ -275,6 +275,9 @@ void ServerRailModel::rebuild()
         }
     }
 
+    if (selectedKind == Kind::Server)
+        selectedFolderId = folderForGuild(selectedAccountId, selectedGuildId);
+
     endResetModel();
 }
 

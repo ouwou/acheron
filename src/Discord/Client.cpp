@@ -705,7 +705,10 @@ void Client::onGatewayUserSettingsProtoUpdate(const UserSettingsProtoUpdate &eve
         const auto updated = Proto::PreloadedUserSettings::fromBase64(event.proto.get());
 
         if (event.partial.hasValue() && event.partial.get()) {
+            const auto folders = settings.guildFolders;
             settings.mergeFrom(updated);
+            if (guildFolderSaves > 0)
+                settings.guildFolders = folders;
             applyDiscordLocale();
             emit settingsChanged();
         } else {
@@ -718,7 +721,8 @@ void Client::onGatewayUserSettingsProtoUpdate(const UserSettingsProtoUpdate &eve
 
 void Client::replaceSettings(Proto::PreloadedUserSettings updated)
 {
-    if (!updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
+    // while an order is being saved, what arrives can be from before it
+    if (guildFolderSaves > 0 || !updated.guildFolders.has_value() || updated.guildFolders->folders.isEmpty())
         updated.guildFolders = settings.guildFolders;
     settings = updated;
 
@@ -1549,6 +1553,27 @@ void Client::patchSettings(const QByteArray &partialProto, SettingsPatchCallback
                 self->replaceSettings(Proto::PreloadedUserSettings::fromBase64(saved));
         }
 
+        callback(result);
+    });
+}
+
+void Client::saveGuildFolders(const Proto::GuildFolders &folders, SettingsPatchCallback callback)
+{
+    if (guildFolderSaves++ == 0)
+        savedGuildFolders = settings.guildFolders;
+    settings.guildFolders = folders;
+    emit settingsChanged();
+
+    QPointer<Client> self(this);
+    patchSettings(folders.toSettingsPatch(), [self, folders, callback](const SettingsPatchResult &result) {
+        if (!self)
+            return;
+        if (result.success)
+            self->savedGuildFolders = folders;
+        if (--self->guildFolderSaves == 0 && !result.success) {
+            self->settings.guildFolders = self->savedGuildFolders;
+            emit self->settingsChanged();
+        }
         callback(result);
     });
 }

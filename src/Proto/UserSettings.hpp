@@ -18,16 +18,21 @@ struct GuildFolder
     std::optional<int64_t> id;
     std::optional<QString> name;
     std::optional<uint64_t> color;
+    QByteArray unknownFields;
 
     static GuildFolder fromProto(ProtoReader &reader);
+    QByteArray toProto() const;
 };
 
 struct GuildFolders
 {
     QList<GuildFolder> folders;
     QList<Core::Snowflake> guildPositions;
+    QByteArray unknownFields;
 
     static GuildFolders fromProto(ProtoReader &reader);
+    QByteArray toProto() const;
+    QByteArray toSettingsPatch() const;
 };
 
 struct CustomStatus

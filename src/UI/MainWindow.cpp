@@ -1003,6 +1003,8 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
                 channelTreeModel->removeGuild(instance->accountId(), guildId);
             });
 
+    connect(instance->discord(), &Discord::Client::settingsChanged, this, [this, accountId = instance->accountId()]() { channelTreeModel->updateServerOrder(accountId); });
+
     connect(instance->discord(), &Discord::Client::guildLeaveFailed, this,
             [this, instance](Snowflake guildId, const QString &error) {
                 auto guild = instance->getGuild(guildId);
@@ -1443,6 +1445,7 @@ void MainWindow::setupUi()
             });
 
     connect(serverRail, &ServerRailView::leaveGuildRequested, this, &MainWindow::confirmAndLeaveGuild);
+    connect(serverRail, &ServerRailView::moveRequested, this, &MainWindow::moveServer);
     serverRail->setGuildSettingsProvider(std::bind_front(&MainWindow::guildSettingsSections, this));
     connect(serverRail, &ServerRailView::guildSettingsRequested, this, &MainWindow::openGuildSettings);
 
@@ -2182,6 +2185,26 @@ void MainWindow::setChannelListMode(ChannelListMode mode)
         railHasSelection = false;
         selectInitialRailItem();
     }
+}
+
+void MainWindow::moveServer(Snowflake accountId, const Core::ServerOrder::Item &moved, const Core::ServerOrder::Item &anchor, Core::ServerOrder::Place place)
+{
+    ClientInstance *instance = session->client(accountId);
+    if (!instance)
+        return;
+
+    Proto::GuildFolders folders = Core::ServerOrder::completed(instance->discord()->getSettings().guildFolders.value_or(Proto::GuildFolders()),
+                                                               channelTreeModel->guildIds(accountId));
+    if (!Core::ServerOrder::move(folders, moved, anchor, place))
+        return;
+
+    QPointer<MainWindow> self(this);
+    instance->discord()->saveGuildFolders(folders, [self](const Discord::SettingsPatchResult &result) {
+        if (self && !result.success)
+            QMessageBox::warning(self, tr("Failed to move server"),
+                                 tr("Could not save the order of your servers.\nError: %1")
+                                         .arg(result.rateLimited ? tr("Rate limited, try again in a moment.") : result.error));
+    });
 }
 
 void MainWindow::onRailGuildSelected(Snowflake accountId, Snowflake guildId)

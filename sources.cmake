@@ -6,6 +6,7 @@ set(PROJECT_SOURCES
     src/Core/ProxyConfig.cpp
     src/Core/SingleInstance.cpp
     src/Core/ClientInstance.cpp
+    src/Core/ServerOrder.cpp
     src/Core/Session.cpp
     src/Core/Logging.cpp
     src/Core/MessageManager.cpp
