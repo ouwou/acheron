@@ -147,6 +147,8 @@ private:
     [[nodiscard]] Core::ClientInstance *instanceInVoice() const;
     void revealCall();
     void openVoiceSettings();
+    void recordVoiceHistory(Core::ClientInstance *instance, Core::Snowflake channelId, Core::Snowflake userId, bool joined);
+    void showVoiceHistory(const QModelIndex &proxyIndex);
 #endif
     void onLiveParticipantHoverChanged(const QModelIndex &proxyIndex);
     void onWatchStreamRequested(const QModelIndex &proxyIndex);
@@ -275,6 +277,7 @@ private:
 
 #ifndef ACHERON_NO_VOICE
     VoiceStatusBar *voiceStatusBar;
+    bool keepsVoiceHistory = false;
     StreamPreviewPopup *streamPreviewPopup = nullptr;
     QHash<Core::Snowflake, QPointer<CallView>> callViews;
     CallView *ensureCallView(Core::ClientInstance *instance);

@@ -48,6 +48,7 @@ add_unit_test(SendQuality src/Core/Video/SendQuality.cpp src/Core/Video/SendRate
 add_unit_test(Streams src/Core/Streams/StreamManager.cpp src/Core/Streams/StreamPreviews.cpp src/Discord/StreamKey.cpp
     src/Core/OrderedJson.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp LIBS Qt::Gui Qt::Network)
 add_unit_test(UnicodeEmoji src/Core/Emoji/UnicodeEmojiIndex.cpp src/Core/Logging.cpp resources.qrc)
+add_unit_test(VoiceHistory src/Storage/VoiceHistory.cpp src/Core/Snowflake.cpp src/Core/Logging.cpp LIBS Qt::Sql)
 add_unit_test(VoicePayloads src/Core/OrderedJson.cpp src/Core/Snowflake.cpp LIBS Qt::Network)
 add_unit_test(VolumeCurve)
 
