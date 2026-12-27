@@ -197,6 +197,9 @@ if(ENABLE_VOICE)
         src/UI/VolumeMeter.cpp
         src/UI/Settings/VoicePage.cpp
         src/Core/Audio/VoiceSettings.cpp
+        src/UI/GlobalHotkeys.cpp
+        src/UI/TalkKey.cpp
+        src/UI/WindowTalkKey.cpp
         src/Core/Audio/VoiceManager.cpp
         src/Core/Audio/AudioPipeline.cpp
         src/Core/Audio/IAudioBackend.cpp

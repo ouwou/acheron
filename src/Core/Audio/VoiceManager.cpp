@@ -26,6 +26,7 @@ void applySettings(AudioPipeline *pipeline, const VoiceSettings &chosen)
     pipeline->setNoiseSuppressionEnabled(chosen.noiseSuppression);
     pipeline->setUseRnnoiseVad(chosen.rnnoiseVad);
     pipeline->setAutomaticGainControlEnabled(chosen.automaticGainControl);
+    pipeline->setPushToTalk(chosen.pushToTalk, chosen.pushToTalkReleaseMs);
     pipeline->setOpusApplication(chosen.opusApplication);
     pipeline->setOpusBitrate(chosen.opusBitrateKbps * 1000);
     pipeline->setOpusComplexity(chosen.opusComplexity);
@@ -298,6 +299,12 @@ void VoiceManager::toggleSelfDeafen()
         setSelfAudio(true, true);
     }
     emit selfAudioToggled();
+}
+
+void VoiceManager::setTalkKeyHeld(bool held)
+{
+    if (audioPipeline)
+        QMetaObject::invokeMethod(audioPipeline, [p = audioPipeline, held]() { p->setTalkKeyHeld(held); });
 }
 
 void VoiceManager::resetSelfAudio()

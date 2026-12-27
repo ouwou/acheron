@@ -11,7 +11,9 @@
 
 class QComboBox;
 class QFormLayout;
+class QLabel;
 class QPushButton;
+class QSlider;
 
 namespace Acheron {
 namespace Core {
@@ -37,6 +39,8 @@ protected:
 
 private:
     void fillDevices();
+    void addHotkeySettings(QFormLayout *form);
+    void updatePushToTalkRows();
     void setTesting(bool testing);
     void onTestCaptured(const QByteArray &pcm);
     void addSoundRow(QFormLayout *form, QWidget *parent, Core::Audio::Sound sound);
@@ -46,6 +50,9 @@ private:
     std::unique_ptr<Core::Audio::IAudioBackend> testBackend;
     QComboBox *inputDevice;
     QComboBox *outputDevice;
+    QSlider *sensitivity;
+    QList<QWidget *> pushToTalkRows;
+    QLabel *noTalkKeyNote;
     QPushButton *testButton;
     VolumeMeter *testMeter;
     // the folder can change behind the page's back

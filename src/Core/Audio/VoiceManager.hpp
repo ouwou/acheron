@@ -97,6 +97,7 @@ public:
     // as the official client: deafening also mutes, and unmuting a deafened account undeafens it
     void toggleSelfMute();
     void toggleSelfDeafen();
+    void setTalkKeyHeld(bool held);
     // without telling the gateway, which the caller is about to
     void resetSelfAudio();
 

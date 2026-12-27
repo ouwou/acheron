@@ -68,6 +68,9 @@ public slots:
     void setNoiseSuppressionEnabled(bool enabled);
     void setUseRnnoiseVad(bool enabled);
     void setAutomaticGainControlEnabled(bool enabled);
+    // sends while the talk key is held, and for `releaseMs` after, whatever the mic picks up
+    void setPushToTalk(bool enabled, int releaseMs);
+    void setTalkKeyHeld(bool held);
 
     void setOpusApplication(int application);
     void setOpusBitrate(int bitrate);
@@ -111,7 +114,10 @@ private:
     bool deafened = false;
     bool isSpeaking = false;
     float vadThreshold = 100.0f;
-    int msSinceVoice = VOICE_HOLD_MS;
+    int msSinceVoice = LONG_SILENT_MS;
+    bool pushToTalk = false;
+    int pushToTalkReleaseMs = 0;
+    bool talkKeyHeld = false;
 
     bool noiseSuppressionEnabled = true;
 #ifdef ACHERON_HAVE_RNNOISE
@@ -138,6 +144,8 @@ private:
     static constexpr int TRAILING_SILENCE_FRAMES = 5;
     // the official client stops sending 250 ms after the last 10 ms of voice
     static constexpr int VOICE_HOLD_MS = 250;
+    // past any hold or release delay, so nothing is sent until there's voice or a key press
+    static constexpr int LONG_SILENT_MS = 1 << 20;
     // packets come every 20 ms while someone talks, so this long without one means they vanished without the closing silence
     static constexpr qint64 REMOTE_SPEAKING_HOLD_MS = 500;
     static constexpr qint64 RMS_EMIT_INTERVAL_MS = 60;

@@ -53,6 +53,9 @@ private slots:
     void init();
     void testSpeakingEndsAQuarterSecondAfterVoice();
     void testShortPauseKeepsSpeaking();
+    void testPushToTalkSendsOnlyWhileHeld();
+    void testPushToTalkReleaseDelay();
+    void testSwitchingToPushToTalkStopsSending();
 
 private:
     void capture(const QByteArray &frame);
@@ -118,6 +121,63 @@ void TestAudioPipeline::testShortPauseKeepsSpeaking()
 
     capture(quiet);
     QCOMPARE(speaking.size(), 2);
+}
+
+void TestAudioPipeline::testPushToTalkSendsOnlyWhileHeld()
+{
+    QSignalSpy speaking(pipeline.get(), &Audio::AudioPipeline::speakingChanged);
+    QSignalSpy packets(pipeline.get(), &Audio::AudioPipeline::encodedAudioReady);
+    pipeline->setPushToTalk(true, 0);
+
+    for (int i = 0; i < 20; i++)
+        capture(voice);
+    QCOMPARE(speaking.size(), 0);
+    QCOMPARE(packets.size(), 0);
+
+    pipeline->setTalkKeyHeld(true);
+    for (int i = 0; i < 20; i++)
+        capture(quiet);
+    QCOMPARE(speaking.size(), 1);
+    QCOMPARE(packets.size(), 20);
+
+    pipeline->setTalkKeyHeld(false);
+    capture(voice);
+    QCOMPARE(speaking.size(), 2);
+    QCOMPARE(speaking.at(1).at(0).toBool(), false);
+    const auto afterRelease = packets.size();
+    capture(voice);
+    QCOMPARE(packets.size(), afterRelease);
+}
+
+void TestAudioPipeline::testPushToTalkReleaseDelay()
+{
+    QSignalSpy speaking(pipeline.get(), &Audio::AudioPipeline::speakingChanged);
+    pipeline->setPushToTalk(true, 400);
+
+    // a long delay mustn't open the mic by itself
+    capture(voice);
+    QCOMPARE(speaking.size(), 0);
+
+    pipeline->setTalkKeyHeld(true);
+    capture(voice);
+    pipeline->setTalkKeyHeld(false);
+    for (int i = 0; i < 400 / Audio::AUDIO_FRAME_DURATION_MS; i++)
+        capture(voice);
+    QCOMPARE(speaking.size(), 1);
+    capture(voice);
+    QCOMPARE(speaking.size(), 2);
+}
+
+void TestAudioPipeline::testSwitchingToPushToTalkStopsSending()
+{
+    QSignalSpy speaking(pipeline.get(), &Audio::AudioPipeline::speakingChanged);
+    capture(voice);
+    QCOMPARE(speaking.size(), 1);
+
+    pipeline->setPushToTalk(true, 2000);
+    capture(voice);
+    QCOMPARE(speaking.size(), 2);
+    QCOMPARE(speaking.at(1).at(0).toBool(), false);
 }
 
 QTEST_GUILESS_MAIN(TestAudioPipeline)
