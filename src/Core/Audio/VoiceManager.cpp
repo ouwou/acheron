@@ -75,11 +75,18 @@ IAudioBackend *VoiceManager::backend() const
 
 void VoiceManager::handleVoiceStateUpdate(const Discord::VoiceState &state)
 {
-    handleVoiceStates({ state });
+    applyVoiceStates({ state });
+}
+
+void VoiceManager::handleVoiceStates(const QList<Discord::VoiceState> &states)
+{
+    loadingVoiceStates = true;
+    applyVoiceStates(states);
+    loadingVoiceStates = false;
 }
 
 // one change for all of them, as the official client takes a whole payload's states
-void VoiceManager::handleVoiceStates(const QList<Discord::VoiceState> &states)
+void VoiceManager::applyVoiceStates(const QList<Discord::VoiceState> &states)
 {
     const Snowflake channelBefore = channelId;
     const int othersBefore = othersInChannel();

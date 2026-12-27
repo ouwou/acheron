@@ -30,6 +30,7 @@ struct VoiceSettings
     bool opusFec = true;
     int opusPacketLossPercent = 0;
     bool joinLeaveSounds = true;
+    bool keepVoiceHistory = false;
 
     [[nodiscard]] static VoiceSettings load();
     void saveAndApply() const;

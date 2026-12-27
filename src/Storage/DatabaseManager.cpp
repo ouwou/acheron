@@ -3,6 +3,7 @@
 #include <QSettings>
 
 #include "Core/Logging.hpp"
+#include "VoiceHistory.hpp"
 
 namespace Acheron {
 namespace Storage {
@@ -50,6 +51,8 @@ bool DatabaseManager::init()
 
 void DatabaseManager::shutdown()
 {
+    VoiceHistory::close();
+
     if (persistentDb.isOpen())
         persistentDb.close();
     persistentDb = QSqlDatabase();

@@ -1,6 +1,7 @@
 #include "VoicePage.hpp"
 
 #include "AudioPage.hpp"
+#include "Storage/VoiceHistory.hpp"
 #include "Core/Audio/IAudioBackend.hpp"
 #include "Core/Audio/VolumeCurve.hpp"
 #include "UI/AdvancedToggle.hpp"
@@ -224,6 +225,15 @@ VoicePage::VoicePage(QWidget *parent)
     connect(joinLeaveSounds, &QCheckBox::toggled, this, [this, sounds](bool enabled) {
         settings.joinLeaveSounds = enabled;
         sounds->setEnabled(enabled);
+        settings.saveAndApply();
+    });
+
+    auto *keepHistory = new QCheckBox(tr("Keep a history of who joins and leaves voice channels"), this);
+    keepHistory->setToolTip(tr("Right-click a voice channel to see it. It's kept on this computer for %n days, and only covers the time Acheron is running.", nullptr, Storage::VoiceHistory::DaysKept));
+    keepHistory->setChecked(settings.keepVoiceHistory);
+    form->addRow(keepHistory);
+    connect(keepHistory, &QCheckBox::toggled, this, [this](bool enabled) {
+        settings.keepVoiceHistory = enabled;
         settings.saveAndApply();
     });
 

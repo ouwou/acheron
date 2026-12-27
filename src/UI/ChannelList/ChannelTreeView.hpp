@@ -35,6 +35,7 @@ signals:
     void joinThreadRequested(const QModelIndex &proxyIndex);
     void leaveThreadRequested(const QModelIndex &proxyIndex);
     void leaveGuildRequested(Core::Snowflake accountId, Core::Snowflake guildId);
+    void voiceHistoryRequested(const QModelIndex &proxyIndex);
     void guildSettingsRequested(Core::Snowflake accountId, Core::Snowflake guildId, GuildSettingsSection section);
     void voiceParticipantContextMenuRequested(const QModelIndex &proxyIndex, QPoint globalPos);
     void liveParticipantHoverChanged(const QModelIndex &proxyIndex);

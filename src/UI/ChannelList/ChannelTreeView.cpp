@@ -287,6 +287,13 @@ void ChannelTreeView::contextMenuEvent(QContextMenuEvent *event)
         connect(disconnectAction, &QAction::triggered, this, [this, proxyIndex]() {
             emit disconnectVoiceRequested(proxyIndex);
         });
+
+        if (isVoiceChannel) {
+            QAction *historyAction = menu.addAction(tr("Voice History"));
+            connect(historyAction, &QAction::triggered, this, [this, proxyIndex]() {
+                emit voiceHistoryRequested(proxyIndex);
+            });
+        }
 #endif
 
         menu.addSeparator();

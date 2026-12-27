@@ -161,6 +161,7 @@ set(PROJECT_SOURCES
     src/Storage/DatabaseManager.cpp
     src/Storage/BaseRepository.cpp
     src/Storage/Transaction.cpp
+    src/Storage/VoiceHistory.cpp
     src/Storage/AccountRepository.cpp
     src/Storage/GuildRepository.cpp
     src/Storage/ChannelRepository.cpp
@@ -195,6 +196,7 @@ if(ENABLE_VOICE)
         src/UI/VoiceStatusBar.cpp
         src/UI/VoiceActions.cpp
         src/UI/VolumeMeter.cpp
+        src/UI/Dialogs/VoiceHistoryPopup.cpp
         src/UI/Settings/VoicePage.cpp
         src/Core/Audio/VoiceSettings.cpp
         src/Core/Audio/VoiceManager.cpp
