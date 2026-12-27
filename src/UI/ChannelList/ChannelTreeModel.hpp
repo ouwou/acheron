@@ -93,6 +93,9 @@ public:
     void updateVoiceCount(Snowflake channelId, int count, Snowflake accountId);
     void setAccountVoiceChannel(Snowflake accountId, Snowflake channelId);
     void updateVoiceParticipant(Snowflake channelId, Snowflake userId, bool joined, Snowflake accountId);
+    // as above, for someone doing so now, which shows for a while
+    void voiceParticipantChanged(Snowflake channelId, Snowflake userId, bool joined, Snowflake accountId);
+    void setRecentVoiceSeconds(int seconds) { recentVoiceSeconds = seconds; }
     // for names and avatars that weren't known when they joined
     void refreshVoiceParticipants(Snowflake accountId, Snowflake guildId, const QList<Snowflake> &userIds);
     void updateVoiceParticipantState(Snowflake channelId, Snowflake userId, Snowflake accountId);
@@ -126,6 +129,9 @@ private:
     static std::unique_ptr<ChannelNode> makeThreadNode(const Discord::Channel &thread);
     ChannelNode *insertThreadNode(const Discord::Channel &thread, Snowflake accountId, bool temporary = false);
     bool removeChildRow(ChannelNode *parent, ChannelNode *node);
+    [[nodiscard]] ChannelNode *findVoiceParticipant(Snowflake accountId, Snowflake channelId, Snowflake userId);
+    void markVoiceParticipant(ChannelNode *node, ChannelNode::VoiceMark mark, qint64 ends);
+    void endVoiceMarks();
     void resortThread(ChannelNode *node);
     std::unique_ptr<ChannelNode> createFolderNode(const Proto::GuildFolder &folder);
     void placeGuildNode(ChannelNode *accNode, Snowflake guildId, std::unique_ptr<ChannelNode> guildNode, Core::ClientInstance *instance);
@@ -142,6 +148,8 @@ private:
     Session *session;
 
     std::unique_ptr<ChannelNode> root;
+    QTimer voiceMarkTimer;
+    int recentVoiceSeconds = 0;
     QHash<Snowflake, ChannelNode *> accountNodes;
     QHash<Snowflake, Snowflake> accountVoiceChannels;
     int publishedMentionCount = 0;

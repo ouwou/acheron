@@ -53,6 +53,13 @@ struct ChannelNode
     QString dmAvatarHash;
     Core::Snowflake dmRecipientId;
     QUrl voiceParticipantAvatarUrl;
+    enum class VoiceMark {
+        None,
+        Joined, // a moment ago
+        Left, // and still listed for a while
+    };
+    VoiceMark voiceMark = VoiceMark::None;
+    qint64 voiceMarkEnds = 0;
     Core::Snowflake lastMessageId;
     bool isPrivate = false;
     int voiceParticipantCount = 0;

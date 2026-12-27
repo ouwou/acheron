@@ -227,6 +227,20 @@ VoicePage::VoicePage(QWidget *parent)
         settings.saveAndApply();
     });
 
+    auto *recent = new QComboBox(this);
+    recent->addItem(tr("Off"), 0);
+    recent->addItem(tr("15 seconds"), 15);
+    recent->addItem(tr("30 seconds"), 30);
+    recent->addItem(tr("1 minute"), 60);
+    recent->addItem(tr("5 minutes"), 300);
+    recent->setToolTip(tr("Marks who just joined a voice channel, and keeps who left in the list for this long"));
+    recent->setCurrentIndex(qMax(0, recent->findData(settings.recentVoiceSeconds)));
+    form->addRow(tr("Show joins and leaves for"), recent);
+    connect(recent, qOverload<int>(&QComboBox::activated), this, [this, recent](int index) {
+        settings.recentVoiceSeconds = recent->itemData(index).toInt();
+        settings.saveAndApply();
+    });
+
     auto *advanced = new QWidget(this);
     QFormLayout *advancedForm = newForm();
     advanced->setLayout(advancedForm);

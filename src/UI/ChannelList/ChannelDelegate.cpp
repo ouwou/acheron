@@ -5,6 +5,7 @@
 #include "ChannelFilterProxyModel.hpp"
 
 #include "Core/Theme/Icons.hpp"
+#include "Core/Theme/Manager.hpp"
 #include "UI/LivePill.hpp"
 #include "UI/StatusIndicator.hpp"
 
@@ -489,6 +490,9 @@ void ChannelDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
     }
 
     if (node->type == ChannelNode::Type::VoiceParticipant) {
+        const bool hasLeft = node->voiceMark == ChannelNode::VoiceMark::Left;
+        if (hasLeft)
+            painter->setOpacity(0.5);
         constexpr int avatarSize = 16;
         constexpr int participantIndent = 24;
         int avatarX = contentOpt.rect.left() + participantIndent;
@@ -514,7 +518,7 @@ void ChannelDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
             painter->restore();
         }
 
-        if (node->dmRecipientId.isValid()) {
+        if (node->dmRecipientId.isValid() && !hasLeft) {
             constexpr int statusDotSize = 6;
             StatusIndicator::paintOnAvatar(
                     *painter, avatarRect, statusDotSize,
@@ -534,6 +538,19 @@ void ChannelDelegate::paint(QPainter *painter, const QStyleOptionViewItem &optio
         int iconCount = (muted ? 1 : 0) + (deafened ? 1 : 0) + (hasVideo ? 1 : 0);
         int markersWidth = iconCount * (statusIconSize + markerSpacing) + (isLive ? pillWidth + markerSpacing : 0);
         int rightReserve = markersWidth + 4;
+
+        if (node->voiceMark != ChannelNode::VoiceMark::None) {
+            const QString mark = hasLeft ? tr("left") : tr("joined");
+            QFont markFont = painter->font();
+            if (markFont.pointSize() > 1)
+                markFont.setPointSize(markFont.pointSize() - 1);
+            painter->save();
+            painter->setFont(markFont);
+            painter->setPen(Core::Theme::Manager::instance().color(hasLeft ? Core::Theme::Token::ChatError : Core::Theme::Token::StatusOnline));
+            painter->drawText(contentOpt.rect.adjusted(0, 0, -rightReserve, 0), Qt::AlignRight | Qt::AlignVCenter, mark);
+            rightReserve += QFontMetrics(markFont).horizontalAdvance(mark) + markerSpacing;
+            painter->restore();
+        }
 
         QColor textColor = option.palette.placeholderText().color();
         QRect textRect =
