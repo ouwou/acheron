@@ -1919,6 +1919,38 @@ void ChannelTreeModel::updateVoiceParticipant(Snowflake channelId, Snowflake use
     }
 }
 
+void ChannelTreeModel::refreshVoiceParticipants(Snowflake accountId, Snowflake guildId, const QList<Snowflake> &userIds)
+{
+    ChannelNode *accNode = accountNodes.value(accountId, nullptr);
+    Core::ClientInstance *instance = session->client(accountId);
+    ChannelNode *guildNode = accNode ? findGuildNodeById(guildId, accNode) : nullptr;
+    if (!guildNode || !instance)
+        return;
+
+    QList<QPair<Snowflake, Snowflake>> outdated; // channel, user
+    std::function<void(ChannelNode *)> collect = [&](ChannelNode *node) {
+        for (const auto &child : node->children) {
+            if (child->type != ChannelNode::Type::VoiceParticipant) {
+                collect(child.get());
+                continue;
+            }
+            if (!userIds.contains(child->id))
+                continue;
+            const auto user = instance->users()->getUser(child->id);
+            if (user && (child->name != instance->users()->getDisplayName(child->id, guildId) ||
+                         child->voiceParticipantAvatarUrl != instance->users()->getAvatarUrl(*user, guildId, VoiceParticipantAvatarPx)))
+                outdated.append({ node->id, child->id });
+        }
+    };
+    collect(guildNode);
+
+    // added again, as they're sorted by name
+    for (const auto &[channelId, userId] : std::as_const(outdated)) {
+        updateVoiceParticipant(channelId, userId, false, accountId);
+        updateVoiceParticipant(channelId, userId, true, accountId);
+    }
+}
+
 void ChannelTreeModel::addKnownVoiceParticipants(Snowflake channelId, Snowflake accountId)
 {
 #ifndef ACHERON_NO_VOICE

@@ -236,6 +236,16 @@ void CallView::rebuild()
     updatePresence();
 }
 
+// and avatars, for those who weren't known when they joined
+void CallView::refreshNames(const QList<Snowflake> &userIds)
+{
+    bool shown = false;
+    for (Snowflake userId : userIds)
+        shown |= participantList->forget(userId);
+    if (shown)
+        rebuild();
+}
+
 QString CallView::callSummary(const QStringList &participantNames, int videoCount) const
 {
     QStringList parts{ title };

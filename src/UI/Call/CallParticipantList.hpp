@@ -35,6 +35,7 @@ public:
     ~CallParticipantList() override;
 
     void refresh();
+    bool forget(Core::Snowflake userId); // until the next refresh, false if they aren't listed
     [[nodiscard]] int wantedHeight() const;
 
     static constexpr int MOST_ROWS_SHOWN = 8;
