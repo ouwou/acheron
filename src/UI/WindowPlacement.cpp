@@ -1,5 +1,7 @@
 #include "WindowPlacement.hpp"
 
+#include <QLayout>
+#include <QScreen>
 #include <QWidget>
 #include <QWindow>
 
@@ -23,7 +25,21 @@ void cover(QWidget *window, const QWidget *anchorWindow)
 void centerOver(QWidget *window, const QWidget *anchorWindow)
 {
     adoptScreen(window, anchorWindow);
-    window->move(anchorWindow->geometry().center() - window->rect().center());
+    // a window that's too small for its contents would only grow once it's shown, and end up too low
+    window->ensurePolished();
+    if (window->layout())
+        window->layout()->activate();
+
+    // its own frame isn't known until it's shown, but it will be like the other window's
+    QRect placed(QPoint(), window->size() + anchorWindow->frameSize() - anchorWindow->size());
+    placed.moveCenter(anchorWindow->frameGeometry().center());
+    // the top left last, that's where the title bar is
+    const QRect available = anchorWindow->screen()->availableGeometry();
+    placed.moveRight(qMin(placed.right(), available.right()));
+    placed.moveBottom(qMin(placed.bottom(), available.bottom()));
+    placed.moveLeft(qMax(placed.left(), available.left()));
+    placed.moveTop(qMax(placed.top(), available.top()));
+    window->move(placed.topLeft());
 }
 
 } // namespace WindowPlacement
