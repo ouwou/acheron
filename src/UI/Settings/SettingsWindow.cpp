@@ -5,6 +5,7 @@
 #include "StatusPage.hpp"
 
 #ifndef ACHERON_NO_VOICE
+#include "GamingPage.hpp"
 #include "VoicePage.hpp"
 #elif defined(ACHERON_HAVE_MINIAUDIO)
 #include "AudioPage.hpp"
@@ -60,6 +61,9 @@ void SettingsWindow::setupUi()
 #ifndef ACHERON_NO_VOICE
     voicePage = pages->count();
     addPage(tr("Voice"), new VoicePage(this));
+    auto *gaming = new GamingPage(this);
+    addPage(tr("Gaming Mode"), gaming);
+    connect(gaming, &GamingPage::gamingModeSettingsChanged, this, &SettingsWindow::gamingModeSettingsChanged);
 #elif defined(ACHERON_HAVE_MINIAUDIO)
     addPage(tr("Audio"), new AudioPage(this));
 #endif

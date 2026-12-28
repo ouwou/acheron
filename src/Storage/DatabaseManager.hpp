@@ -21,6 +21,8 @@ public:
 
     bool init();
     void shutdown();
+    // unused pages, they're read again when they're needed
+    void releaseMemory();
 
     QString openCacheDatabase(Core::Snowflake accountId);
     void closeCacheDatabase(Core::Snowflake accountId);

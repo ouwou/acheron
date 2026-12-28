@@ -72,7 +72,7 @@ MessageManager::MessageManager(Snowflake accountId, Discord::Client *client,
                                UserManager *userManager, QObject *parent)
     : QObject(parent), client(client), userManager(userManager), reactorStore(new MessageReactors(client, userManager, this)), pinStore(new ChannelPins(client, [this](Discord::Message &msg) { parseMessageContent(msg); }, this)), repo(accountId), parser(std::make_unique<Markdown::Parser>())
 {
-    messageCache.setMaxCost(1'000);
+    keepFewInMemory(false);
 
     parser->setUserResolver([this](Snowflake userId, Snowflake sourceChannelId) {
         return this->userManager->getUser(userId) ? std::optional(this->userManager->getDisplayName(userId, this->client->getGuildIdForChannel(sourceChannelId))) : std::nullopt;
@@ -287,6 +287,11 @@ void MessageManager::fetchPage(LoadType type, Snowflake channelId, Snowflake anc
         }
         onApiMessagesReceived(result.value.value(), type, channelId, anchorId);
     });
+}
+
+void MessageManager::keepFewInMemory(bool few)
+{
+    messageCache.setMaxCost(few ? 10 : 1'000);
 }
 
 std::optional<QList<Discord::Message>> MessageManager::cachedSlice(Snowflake channelId,

@@ -48,6 +48,37 @@ void ChannelFilterProxyModel::setSelectedChannel(Core::Snowflake channelId, Core
 #endif
 }
 
+void ChannelFilterProxyModel::setVoiceOnly(bool only)
+{
+    if (voiceOnly == only)
+        return;
+    voiceOnly = only;
+    invalidateFilter();
+}
+
+bool ChannelFilterProxyModel::hiddenByVoiceOnly(const QModelIndex &sourceIndex) const
+{
+    switch (static_cast<ChannelNode::Type>(sourceIndex.data(ChannelTreeModel::TypeRole).toInt())) {
+    case ChannelNode::Type::Root:
+    case ChannelNode::Type::Account:
+    case ChannelNode::Type::DMHeader: // the root of the classic list when it shows them
+    case ChannelNode::Type::Folder:
+    case ChannelNode::Type::Server:
+    case ChannelNode::Type::VoiceChannel:
+    case ChannelNode::Type::VoiceParticipant:
+        return false;
+    case ChannelNode::Type::Category:
+        for (int row = 0; row < sourceModel()->rowCount(sourceIndex); row++) {
+            const QModelIndex child = sourceModel()->index(row, 0, sourceIndex);
+            if (static_cast<ChannelNode::Type>(child.data(ChannelTreeModel::TypeRole).toInt()) == ChannelNode::Type::VoiceChannel && hasChannelViewPermission(child))
+                return false;
+        }
+        return true;
+    default:
+        return true;
+    }
+}
+
 void ChannelFilterProxyModel::invalidateFilter()
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
@@ -107,6 +138,9 @@ bool ChannelFilterProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex 
     QModelIndex index = sourceModel()->index(sourceRow, 0, sourceParent);
     if (!index.isValid())
         return true;
+
+    if (voiceOnly && hiddenByVoiceOnly(index))
+        return false;
 
     auto nodeType = static_cast<ChannelNode::Type>(index.data(ChannelTreeModel::TypeRole).toInt());
 

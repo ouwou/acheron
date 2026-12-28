@@ -56,6 +56,18 @@ void DatabaseManager::shutdown()
     QSqlDatabase::removeDatabase(PERSISTENT_CONN_NAME);
 }
 
+void DatabaseManager::releaseMemory()
+{
+    const QStringList connections = QSqlDatabase::connectionNames();
+    for (const QString &name : connections) {
+        if (name != PERSISTENT_CONN_NAME && !name.startsWith(getCacheConnectionName(Core::Snowflake()).section('_', 0, 1)))
+            continue;
+        const QSqlDatabase db = QSqlDatabase::database(name, false);
+        if (db.isOpen())
+            QSqlQuery(db).exec("PRAGMA shrink_memory");
+    }
+}
+
 QString DatabaseManager::openCacheDatabase(Core::Snowflake accountId)
 {
     QString connName = getCacheConnectionName(accountId);
