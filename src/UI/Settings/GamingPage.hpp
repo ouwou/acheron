@@ -2,6 +2,8 @@
 
 #include <QWidget>
 
+class QListWidget;
+
 namespace Acheron {
 namespace UI {
 
@@ -13,6 +15,13 @@ public:
 
 signals:
     void gamingModeSettingsChanged();
+
+private:
+    void addProgram(const QString &program);
+    void removeSelected();
+    void save();
+
+    QListWidget *programs;
 };
 
 } // namespace UI

@@ -196,6 +196,7 @@ if(ENABLE_VOICE)
         src/UI/VoiceActions.cpp
         src/UI/VolumeMeter.cpp
         src/UI/Settings/GamingPage.cpp
+        src/UI/Settings/OpenPrograms.cpp
         src/UI/Settings/VoicePage.cpp
         src/Core/Gaming/GamingMode.cpp
         src/Core/Gaming/ProcessMemory.cpp

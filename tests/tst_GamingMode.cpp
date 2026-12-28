@@ -1,6 +1,8 @@
 #include <QTest>
+#include <QTemporaryDir>
 
 #include <QCoreApplication>
+#include <QSettings>
 
 #include "Core/Gaming/GamingMode.hpp"
 #include "Core/Gaming/RunningPrograms.hpp"
@@ -13,6 +15,7 @@ class TestGamingMode : public QObject
 
 private slots:
     void testNames();
+    void testSavedPrograms();
     void testFindsRunningPrograms();
     void testFollowsTheProgram();
     void testTurnedOffByHandWhileRunning();
@@ -22,8 +25,24 @@ private slots:
 
 void TestGamingMode::testNames()
 {
-    QCOMPARE(RunningPrograms::parseList(" CS2.exe, C:\\Games\\Valorant.EXE,,cs2 , /usr/bin/factorio"), QStringList({ "cs2", "valorant", "factorio" }));
-    QCOMPARE(RunningPrograms::parseList(" , "), QStringList());
+    QCOMPARE(RunningPrograms::normalizedName(" CS2.exe"), QString("cs2"));
+    QCOMPARE(RunningPrograms::normalizedName("C:\\Games\\Valorant.EXE"), QString("valorant"));
+    QCOMPARE(RunningPrograms::normalizedName("/usr/bin/factorio"), QString("factorio"));
+}
+
+void TestGamingMode::testSavedPrograms()
+{
+    QTemporaryDir folder;
+    QCoreApplication::setOrganizationName("AcheronTest");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, folder.path());
+
+    QCOMPARE(GamingMode::savedPrograms(), QStringList{ "cs2.exe" });
+    const QList<QStringList> lists = { { "a.exe", "one, two.exe" }, { "one, two.exe" }, {} };
+    for (const QStringList &programs : lists) {
+        GamingMode::savePrograms(programs);
+        QCOMPARE(GamingMode::savedPrograms(), programs);
+    }
 }
 
 void TestGamingMode::testFindsRunningPrograms()

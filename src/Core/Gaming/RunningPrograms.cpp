@@ -34,17 +34,6 @@ QString normalizedName(const QString &program)
     return name;
 }
 
-QStringList parseList(const QString &commaSeparated)
-{
-    QStringList names;
-    for (const QString &program : commaSeparated.split(',')) {
-        const QString name = normalizedName(program);
-        if (!name.isEmpty() && !names.contains(name))
-            names.append(name);
-    }
-    return names;
-}
-
 bool isAnyRunning(const QStringList &normalizedNames)
 {
     if (normalizedNames.isEmpty())

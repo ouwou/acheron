@@ -2531,7 +2531,7 @@ void MainWindow::applyGamingModeSettings()
     using Core::GamingMode;
     const QSettings settings;
     const bool automatic = settings.value(GamingMode::AutomaticKey, false).toBool();
-    gamingMode->setPrograms(automatic ? Core::RunningPrograms::parseList(settings.value(GamingMode::ProgramsKey, GamingMode::DefaultPrograms).toString()) : QStringList());
+    gamingMode->setPrograms(automatic ? GamingMode::savedPrograms() : QStringList());
 }
 
 // nothing here may take the focus, a game could be starting

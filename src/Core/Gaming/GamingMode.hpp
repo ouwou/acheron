@@ -18,15 +18,15 @@ public:
     explicit GamingMode(RunningCheck isAnyRunning, QObject *parent = nullptr);
 
     static constexpr auto AutomaticKey = "gaming_mode/automatic";
-    static constexpr auto ProgramsKey = "gaming_mode/programs";
-    static constexpr auto DefaultPrograms = "cs2.exe";
+    [[nodiscard]] static QStringList savedPrograms();
+    static void savePrograms(const QStringList &programs);
 
     [[nodiscard]] bool isOn() const { return on; }
     // by hand. turned off while the program runs, it stays off until the program is started again
     void setOn(bool wanted);
 
     // none turns the automatic part off
-    void setPrograms(const QStringList &normalizedNames);
+    void setPrograms(const QStringList &names);
     void check();
 
 signals:

@@ -1,7 +1,23 @@
 #include "GamingMode.hpp"
 
+#include <QSettings>
+
+#include "RunningPrograms.hpp"
+
 namespace Acheron {
 namespace Core {
+
+static constexpr auto PROGRAMS_KEY = "gaming_mode/programs";
+
+QStringList GamingMode::savedPrograms()
+{
+    return QSettings().value(PROGRAMS_KEY, QStringList{ "cs2.exe" }).toStringList();
+}
+
+void GamingMode::savePrograms(const QStringList &programs)
+{
+    QSettings().setValue(PROGRAMS_KEY, programs);
+}
 
 GamingMode::GamingMode(RunningCheck isAnyRunning, QObject *parent) : QObject(parent), isAnyRunning(std::move(isAnyRunning))
 {
@@ -15,9 +31,11 @@ void GamingMode::setOn(bool wanted)
     apply(wanted, false);
 }
 
-void GamingMode::setPrograms(const QStringList &normalizedNames)
+void GamingMode::setPrograms(const QStringList &names)
 {
-    programs = normalizedNames;
+    programs.clear();
+    for (const QString &name : names)
+        programs.append(RunningPrograms::normalizedName(name));
     if (programs.isEmpty())
         checkTimer.stop();
     else
