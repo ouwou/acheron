@@ -262,6 +262,16 @@ CallParticipantRow *CallParticipantList::rowOf(Snowflake userId) const
     return found == rows.end() ? nullptr : found->second;
 }
 
+bool CallParticipantList::forget(Snowflake userId)
+{
+    const auto found = rows.find(userId);
+    if (found == rows.end())
+        return false;
+    delete found->second;
+    rows.erase(found);
+    return true;
+}
+
 void CallParticipantList::refresh()
 {
     if (!voice)

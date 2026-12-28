@@ -23,6 +23,7 @@ const char *const OPUS_SIGNAL_TYPE_KEY = "voice/codec/signal_type";
 const char *const OPUS_FEC_KEY = "voice/codec/fec";
 const char *const OPUS_PACKET_LOSS_KEY = "voice/codec/packet_loss";
 const char *const JOIN_LEAVE_SOUNDS_KEY = "voice/join_leave_sounds";
+const char *const RECENT_VOICE_KEY = "voice/recent_seconds";
 const char *const USER_VOLUMES_GROUP = "voice/user_volumes";
 const char *const USER_MUTES_GROUP = "voice/user_mutes";
 
@@ -61,6 +62,7 @@ VoiceSettings VoiceSettings::load()
     settings.opusFec = stored.value(OPUS_FEC_KEY, defaults.opusFec).toBool();
     settings.opusPacketLossPercent = stored.value(OPUS_PACKET_LOSS_KEY, defaults.opusPacketLossPercent).toInt();
     settings.joinLeaveSounds = stored.value(JOIN_LEAVE_SOUNDS_KEY, defaults.joinLeaveSounds).toBool();
+    settings.recentVoiceSeconds = stored.value(RECENT_VOICE_KEY, defaults.recentVoiceSeconds).toInt();
     return settings;
 }
 
@@ -82,6 +84,7 @@ void VoiceSettings::saveAndApply() const
     stored.setValue(OPUS_FEC_KEY, opusFec);
     stored.setValue(OPUS_PACKET_LOSS_KEY, opusPacketLossPercent);
     stored.setValue(JOIN_LEAVE_SOUNDS_KEY, joinLeaveSounds);
+    stored.setValue(RECENT_VOICE_KEY, recentVoiceSeconds);
     VoiceSettingsNotifier *notifier = VoiceSettingsNotifier::instance();
     emit notifier->changed();
 }

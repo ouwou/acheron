@@ -79,6 +79,7 @@
 #include "Core/Theme/Manager.hpp"
 #ifndef ACHERON_NO_VOICE
 #include "Core/Audio/VoiceManager.hpp"
+#include "Core/Audio/VoiceSettings.hpp"
 #include "VoiceActions.hpp"
 #include "VoiceStatusBar.hpp"
 #endif
@@ -220,6 +221,11 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
 
     chatModel = new ChatModel(session->getImageManager(), this);
     channelTreeModel = new ChannelTreeModel(session, this);
+#ifndef ACHERON_NO_VOICE
+    const auto applyRecentVoice = [this]() { channelTreeModel->setRecentVoiceSeconds(Core::Audio::VoiceSettings::load().recentVoiceSeconds); };
+    connect(Core::Audio::VoiceSettingsNotifier::instance(), &Core::Audio::VoiceSettingsNotifier::changed, channelTreeModel, applyRecentVoice);
+    applyRecentVoice();
+#endif
     channelFilterProxy = new ChannelFilterProxyModel(session, this);
     channelFilterProxy->setSourceModel(channelTreeModel);
     channelFilterProxy->setDynamicSortFilter(true);
@@ -1182,9 +1188,19 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
             this, [this, instance](Core::Snowflake channelId, Core::Snowflake userId, bool joined) {
                 int count = instance->voice()->channelVoiceUserCount(channelId);
                 channelTreeModel->updateVoiceCount(channelId, count, instance->accountId());
-                channelTreeModel->updateVoiceParticipant(channelId, userId, joined,
-                                                         instance->accountId());
+                if (instance->voice()->isLoadingVoiceStates())
+                    channelTreeModel->updateVoiceParticipant(channelId, userId, joined, instance->accountId());
+                else
+                    channelTreeModel->voiceParticipantChanged(channelId, userId, joined, instance->accountId());
             });
+
+    connect(instance, &Core::ClientInstance::membersUpdated, this, [this, accountId = instance->accountId()](Snowflake guildId, const QList<Snowflake> &userIds) {
+        channelTreeModel->refreshVoiceParticipants(accountId, guildId, userIds);
+#ifdef ACHERON_HAVE_VIDEO
+        if (CallView *view = callViews.value(accountId))
+            view->refreshNames(userIds);
+#endif
+    });
 
     connect(instance->voice(), &Core::Audio::VoiceManager::participantVoiceStateChanged,
             this, [this, instance](Core::Snowflake channelId, Core::Snowflake userId) {

@@ -62,6 +62,9 @@ ChannelTreeModel::ChannelTreeModel(Session *session, QObject *parent)
     root->name = "Root";
     root->type = ChannelNode::Type::Root;
 
+    voiceMarkTimer.setSingleShot(true);
+    connect(&voiceMarkTimer, &QTimer::timeout, this, &ChannelTreeModel::endVoiceMarks);
+
     connect(session, &Session::accountDetailsUpdated, this, [this](const Core::AccountInfo &info) {
         ChannelNode *node = accountNodes.value(info.id, nullptr);
         if (!node)
@@ -239,6 +242,8 @@ QVariant ChannelTreeModel::data(const QModelIndex &index, int role) const
         if (node->type != ChannelNode::Type::VoiceParticipant)
             return false;
 #ifndef ACHERON_NO_VOICE
+        if (node->voiceMark == ChannelNode::VoiceMark::Left)
+            return false;
         ChannelNode *accNode = getAccountNodeFor(node);
         if (!accNode)
             return false;
@@ -1865,9 +1870,14 @@ void ChannelTreeModel::updateVoiceParticipant(Snowflake channelId, Snowflake use
 
     QModelIndex channelIndex = indexForNode(channelNode);
 
-    if (joined) {
-        if (existingRow != -1)
+    if (joined && existingRow != -1) {
+        ChannelNode *existing = channelNode->children[existingRow].get();
+        if (existing->voiceMark != ChannelNode::VoiceMark::Left)
             return;
+        removeChildRow(channelNode, existing); // back before that went away
+    }
+
+    if (joined) {
 
         auto *instance = session->client(accountId);
         if (!instance)
@@ -1917,6 +1927,118 @@ void ChannelTreeModel::updateVoiceParticipant(Snowflake channelId, Snowflake use
         channelNode->children.erase(channelNode->children.begin() + existingRow);
         endRemoveRows();
     }
+}
+
+void ChannelTreeModel::refreshVoiceParticipants(Snowflake accountId, Snowflake guildId, const QList<Snowflake> &userIds)
+{
+    ChannelNode *accNode = accountNodes.value(accountId, nullptr);
+    Core::ClientInstance *instance = session->client(accountId);
+    ChannelNode *guildNode = accNode ? findGuildNodeById(guildId, accNode) : nullptr;
+    if (!guildNode || !instance)
+        return;
+
+    QList<QPair<Snowflake, Snowflake>> outdated; // channel, user
+    std::function<void(ChannelNode *)> collect = [&](ChannelNode *node) {
+        for (const auto &child : node->children) {
+            if (child->type != ChannelNode::Type::VoiceParticipant) {
+                collect(child.get());
+                continue;
+            }
+            if (!userIds.contains(child->id) || child->voiceMark == ChannelNode::VoiceMark::Left)
+                continue;
+            const auto user = instance->users()->getUser(child->id);
+            if (user && (child->name != instance->users()->getDisplayName(child->id, guildId) ||
+                         child->voiceParticipantAvatarUrl != instance->users()->getAvatarUrl(*user, guildId, VoiceParticipantAvatarPx)))
+                outdated.append({ node->id, child->id });
+        }
+    };
+    collect(guildNode);
+
+    // added again, as they're sorted by name
+    for (const auto &[channelId, userId] : std::as_const(outdated)) {
+        const ChannelNode *before = findVoiceParticipant(accountId, channelId, userId);
+        const auto mark = before->voiceMark;
+        const qint64 ends = before->voiceMarkEnds;
+        updateVoiceParticipant(channelId, userId, false, accountId);
+        updateVoiceParticipant(channelId, userId, true, accountId);
+        if (mark != ChannelNode::VoiceMark::None)
+            markVoiceParticipant(findVoiceParticipant(accountId, channelId, userId), mark, ends);
+    }
+}
+
+ChannelNode *ChannelTreeModel::findVoiceParticipant(Snowflake accountId, Snowflake channelId, Snowflake userId)
+{
+    ChannelNode *accNode = accountNodes.value(accountId, nullptr);
+    ChannelNode *channelNode = accNode ? findChannelTreeNode(channelId, accNode) : nullptr;
+    if (!channelNode)
+        return nullptr;
+    for (const auto &child : channelNode->children) {
+        if (child->type == ChannelNode::Type::VoiceParticipant && child->id == userId)
+            return child.get();
+    }
+    return nullptr;
+}
+
+void ChannelTreeModel::voiceParticipantChanged(Snowflake channelId, Snowflake userId, bool joined, Snowflake accountId)
+{
+    using VoiceMark = ChannelNode::VoiceMark;
+    const qint64 ends = QDateTime::currentMSecsSinceEpoch() + recentVoiceSeconds * 1000LL;
+    const bool isMarked = recentVoiceSeconds > 0 && userId != accountId;
+
+    if (!joined && isMarked) {
+        ChannelNode *node = findVoiceParticipant(accountId, channelId, userId);
+        if (node && node->voiceMark != VoiceMark::Left)
+            markVoiceParticipant(node, VoiceMark::Left, ends);
+        return;
+    }
+
+    updateVoiceParticipant(channelId, userId, joined, accountId);
+    if (joined && isMarked) {
+        if (ChannelNode *node = findVoiceParticipant(accountId, channelId, userId))
+            markVoiceParticipant(node, VoiceMark::Joined, ends);
+    }
+}
+
+void ChannelTreeModel::markVoiceParticipant(ChannelNode *node, ChannelNode::VoiceMark mark, qint64 ends)
+{
+    node->voiceMark = mark;
+    node->voiceMarkEnds = ends;
+    const QModelIndex index = indexForNode(node);
+    emit dataChanged(index, index);
+
+    const int wait = static_cast<int>(qMax<qint64>(0, ends - QDateTime::currentMSecsSinceEpoch()));
+    if (!voiceMarkTimer.isActive() || voiceMarkTimer.remainingTime() > wait)
+        voiceMarkTimer.start(wait);
+}
+
+void ChannelTreeModel::endVoiceMarks()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    qint64 next = 0;
+    QList<ChannelNode *> ended;
+    std::function<void(ChannelNode *)> visit = [&](ChannelNode *node) {
+        for (const auto &child : node->children) {
+            if (child->type != ChannelNode::Type::VoiceParticipant)
+                visit(child.get());
+            else if (child->voiceMark != ChannelNode::VoiceMark::None && child->voiceMarkEnds <= now)
+                ended.append(child.get());
+            else if (child->voiceMark != ChannelNode::VoiceMark::None)
+                next = next == 0 ? child->voiceMarkEnds : qMin(next, child->voiceMarkEnds);
+        }
+    };
+    visit(root.get());
+
+    for (ChannelNode *node : std::as_const(ended)) {
+        if (node->voiceMark == ChannelNode::VoiceMark::Left) {
+            removeChildRow(node->parent, node);
+            continue;
+        }
+        node->voiceMark = ChannelNode::VoiceMark::None;
+        const QModelIndex index = indexForNode(node);
+        emit dataChanged(index, index);
+    }
+    if (next > 0)
+        voiceMarkTimer.start(static_cast<int>(next - now));
 }
 
 void ChannelTreeModel::addKnownVoiceParticipants(Snowflake channelId, Snowflake accountId)
