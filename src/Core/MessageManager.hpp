@@ -67,6 +67,9 @@ public:
     void removeReaction(Snowflake channelId, Snowflake messageId, const Discord::Emoji &emoji, bool isBurst, ReactionLocation location);
     void removeReactionOf(Snowflake reactorId, Snowflake channelId, const ReactionRef &reaction);
 
+    // the rest is read from the database again when it's needed
+    void keepFewInMemory(bool few);
+
     [[nodiscard]] MessageReactors *reactors() const { return reactorStore; }
     [[nodiscard]] ChannelPins *pins() const { return pinStore; }
     [[nodiscard]] QList<Discord::Reaction> reactionsOf(Snowflake messageId);

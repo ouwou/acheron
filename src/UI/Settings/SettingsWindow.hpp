@@ -35,6 +35,7 @@ signals:
     void gifSettingsChanged();
     void animationCacheLimitChanged(int megabytes);
     void animationSizeLimitChanged(int megabytes);
+    void gamingModeSettingsChanged();
 
 private:
     void setupUi();

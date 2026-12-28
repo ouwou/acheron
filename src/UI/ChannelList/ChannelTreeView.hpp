@@ -21,6 +21,7 @@ public:
 
     void setModel(QAbstractItemModel *m) override;
     void performDefaultExpansion();
+    void setJoinsVoiceOnDoubleClick(bool joins) { joinsVoiceOnDoubleClick = joins; }
 
     void setAccountVoiceChannel(Core::Snowflake accountId, Core::Snowflake channelId);
     [[nodiscard]] bool isAccountInVoice(Core::Snowflake accountId) const;
@@ -66,6 +67,7 @@ private:
     MentionJumpIndicator *mentionJump = nullptr;
 
     QTimer liveHoverDelay;
+    bool joinsVoiceOnDoubleClick = false;
     QPersistentModelIndex pendingLiveHover;
     QPersistentModelIndex shownLiveHover;
     GuildSettingsAccess::SectionsProvider guildSettingsProvider;

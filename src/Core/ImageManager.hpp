@@ -75,6 +75,8 @@ public:
     [[nodiscard]] QPixmap placeholder(const QSize &size);
 
     void unpinGroup(PinGroup group);
+    // from memory, not the downloads
+    void dropUnpinned() { cache.clear(); }
 
     [[nodiscard]] static QSize calculateDisplaySize(const QSize &original);
     [[nodiscard]] static QUrl fullQualityUrl(const QUrl &proxyUrl);

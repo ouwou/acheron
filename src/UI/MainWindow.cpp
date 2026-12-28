@@ -79,6 +79,10 @@
 #include "Core/Theme/Manager.hpp"
 #ifndef ACHERON_NO_VOICE
 #include "Core/Audio/VoiceManager.hpp"
+#include "Core/Gaming/GamingMode.hpp"
+#include "Core/Gaming/ProcessMemory.hpp"
+#include "Core/Gaming/RunningPrograms.hpp"
+#include "Storage/DatabaseManager.hpp"
 #include "VoiceActions.hpp"
 #include "VoiceStatusBar.hpp"
 #endif
@@ -114,6 +118,7 @@ constexpr int LeftPaneIndex = 0;
 constexpr int CenterPaneIndex = 1;
 constexpr int MemberPaneIndex = 2;
 constexpr int DefaultChannelListWidth = 240;
+constexpr auto GAMING_GEOMETRY_KEY = "layout/gamingGeometry";
 constexpr int DefaultMemberListWidth = 200;
 const QString CALL_VIEW_HEIGHT_KEY = QStringLiteral("video/call_view_height");
 
@@ -383,7 +388,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *ev)
 
 void MainWindow::onChannelSelectionChanged(const QModelIndex &current, const QModelIndex &previous)
 {
-    if (!current.isValid())
+    if (!current.isValid() || gaming)
         return;
 
     QModelIndex sourceIndex = channelFilterProxy->mapToSource(current);
@@ -755,7 +760,7 @@ void MainWindow::setMemberListVisible(bool visible)
 
 void MainWindow::updateMemberListVisibility()
 {
-    const bool applicable = memberListWanted && viewMode == ViewMode::TextChannel;
+    const bool applicable = memberListWanted && viewMode == ViewMode::TextChannel && !gaming;
     memberListView->setVisible(applicable);
     if (memberListToggle)
         memberListToggle->setEnabled(applicable);
@@ -1175,6 +1180,8 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
             });
 
 #ifndef ACHERON_NO_VOICE
+    instance->messages()->keepFewInMemory(gaming);
+
     connect(instance->voice(), &Core::Audio::VoiceManager::voiceStateChanged,
             this, &MainWindow::updateVoiceStatusLabel);
 
@@ -1293,7 +1300,7 @@ CallView *MainWindow::ensureCallView(Core::ClientInstance *instance)
 {
     if (CallView *existing = callViews.value(instance->accountId()))
         return existing;
-    if (!instance->isInVoice())
+    if (!instance->isInVoice() || gaming)
         return nullptr;
 
     QPointer<Core::UserManager> users = instance->users();
@@ -1346,7 +1353,7 @@ void MainWindow::onWatchStreamRequested(const QModelIndex &proxyIndex)
 {
 #ifdef ACHERON_HAVE_VIDEO
     const std::optional<ParticipantRow> row = participantRowAt(proxyIndex);
-    if (!row || row->userId == row->instance->accountId())
+    if (!row || gaming || row->userId == row->instance->accountId())
         return;
 
     Core::StreamWatcher *watcher = row->instance->streamWatcher();
@@ -1376,7 +1383,7 @@ void MainWindow::onShowCallVideoRequested(const QModelIndex &proxyIndex)
 void MainWindow::onLiveParticipantHoverChanged(const QModelIndex &proxyIndex)
 {
 #ifndef ACHERON_NO_VOICE
-    if (!proxyIndex.isValid()) {
+    if (!proxyIndex.isValid() || gaming) {
         if (streamPreviewPopup)
             streamPreviewPopup->dismiss();
         return;
@@ -2238,6 +2245,8 @@ void MainWindow::onRailAccountHomeSelected(Snowflake accountId)
 void MainWindow::onRailAccountHomeClicked(Snowflake accountId)
 {
     onRailAccountHomeSelected(accountId);
+    if (gaming)
+        return;
 
     auto it = lastViewedChannel.constFind(guildChannelKey(accountId, Snowflake::Invalid));
     if (it == lastViewedChannel.cend())
@@ -2325,6 +2334,8 @@ void MainWindow::applyPendingRailSelection(Snowflake accountId)
 void MainWindow::onRailGuildClicked(Snowflake accountId, Snowflake guildId)
 {
     onRailGuildSelected(accountId, guildId);
+    if (gaming)
+        return;
 
     Snowflake channelId = resolveRailChannel(accountId, guildId);
     if (!channelId.isValid())
@@ -2495,6 +2506,169 @@ void MainWindow::openVoiceSettings()
     openSettingsWindow();
     settingsWindow->showVoicePage();
 }
+
+void MainWindow::setupGamingMode(QMenu *viewMenu)
+{
+    gamingMode = new Core::GamingMode(Core::RunningPrograms::isAnyRunning, this);
+
+    viewMenu->addSeparator();
+    auto *toggle = viewMenu->addAction(tr("&Gaming Mode"));
+    toggle->setCheckable(true);
+    toggle->setToolTip(tr("Only voice, with as little memory as possible"));
+    connect(toggle, &QAction::triggered, gamingMode, &Core::GamingMode::setOn); // not toggled, that isn't only by hand
+    connect(gamingMode, &Core::GamingMode::changed, toggle, &QAction::setChecked);
+    connect(gamingMode, &Core::GamingMode::changed, this, [this](bool on) {
+        if (on)
+            enterGamingMode();
+        else
+            leaveGamingMode();
+    });
+    applyGamingModeSettings();
+}
+
+void MainWindow::applyGamingModeSettings()
+{
+    using Core::GamingMode;
+    const QSettings settings;
+    const bool automatic = settings.value(GamingMode::AutomaticKey, false).toBool();
+    gamingMode->setPrograms(automatic ? Core::RunningPrograms::parseList(settings.value(GamingMode::ProgramsKey, GamingMode::DefaultPrograms).toString()) : QStringList());
+}
+
+// nothing here may take the focus, a game could be starting
+void MainWindow::enterGamingMode()
+{
+    static constexpr int DEFAULT_HEIGHT = 480;
+    static constexpr int GIVE_BACK_AFTER_MS = 2000;
+
+    saveWindowState();
+    keepLiveTreeState();
+    geometryBeforeGaming = saveGeometry();
+    splitterBeforeGaming = mainSplitter->saveState();
+    const int listWidth = qMax(mainSplitter->sizes().value(LeftPaneIndex), DefaultChannelListWidth);
+
+    gaming = true;
+    showOnlyVoice(true);
+    freeForGaming();
+
+    // or the window can't be made smaller yet
+    centralWidget()->layout()->activate();
+    layout()->activate();
+    const QByteArray geometry = QSettings().value(GAMING_GEOMETRY_KEY).toByteArray();
+    if (geometry.isEmpty()) {
+        setWindowState(windowState() & ~(Qt::WindowMaximized | Qt::WindowFullScreen));
+        resize(listWidth, DEFAULT_HEIGHT);
+    } else {
+        restoreGeometry(geometry);
+    }
+
+    // once everything that was let go is really gone
+    QTimer::singleShot(GIVE_BACK_AFTER_MS, this, [this] {
+        if (gaming)
+            Core::ProcessMemory::giveBackUnused();
+    });
+}
+
+void MainWindow::leaveGamingMode()
+{
+    saveWindowState();
+    gaming = false;
+    showOnlyVoice(false);
+    restoreGeometry(geometryBeforeGaming);
+    mainSplitter->restoreState(splitterBeforeGaming);
+    syncPaneToggleActions();
+
+    for (ClientInstance *instance : session->getClients()) {
+        if (!instance)
+            continue;
+        instance->messages()->keepFewInMemory(false);
+#ifdef ACHERON_HAVE_VIDEO
+        ensureCallView(instance);
+#endif
+    }
+
+    if (pendingActiveEntry) {
+        // it was turned on before the account was ready
+        const Snowflake accountId = pendingActiveEntry->accountId;
+        if (channelTreeModel->listsGuildsOrPrivateChannels(accountId))
+            maybeActivatePendingChannel(accountId);
+    } else if (tabBar->activeTabIndex() >= 0 && tabBar->activeTabIndex() < tabBar->tabCount()) {
+        switchToTabEntry(tabBar->tabEntry(tabBar->activeTabIndex()));
+    }
+}
+
+void MainWindow::showOnlyVoice(bool only)
+{
+    {
+        // or a neighbor of a row that goes away becomes current
+        QSignalBlocker blocker(channelTree->selectionModel());
+        channelTree->selectionModel()->clearSelection();
+        channelTree->selectionModel()->clearCurrentIndex();
+        channelFilterProxy->setVoiceOnly(only);
+    }
+    channelTree->setJoinsVoiceOnDoubleClick(only);
+    mainSplitter->widget(CenterPaneIndex)->setVisible(!only);
+    mainSplitter->setMinimumWidth(only ? leftSideWidget->minimumWidth() : 0); // it counts hidden panes too
+    updateMemberListVisibility();
+    channelListToggle->setEnabled(!only);
+
+    if (!only) {
+        channelTree->performDefaultExpansion();
+        applyTreeState();
+        setStatusBar(nullptr);
+        return;
+    }
+
+    if (channelListMode == ChannelListMode::Classic) {
+        const ClientInstance *instance = instanceInVoice();
+        if (instance && instance->voiceGuildId().isValid())
+            onRailGuildSelected(instance->accountId(), instance->voiceGuildId());
+    }
+    if (mainSplitter->sizes().value(LeftPaneIndex) == 0)
+        mainSplitter->setSizes({ DefaultChannelListWidth, 0, 0 });
+
+    auto *leave = new QPushButton(tr("Leave Gaming Mode"));
+    leave->setFlat(true);
+    connect(leave, &QPushButton::clicked, gamingMode, [this] { gamingMode->setOn(false); });
+    statusBar()->setSizeGripEnabled(false);
+    statusBar()->addWidget(leave, 1);
+}
+
+void MainWindow::freeForGaming()
+{
+    for (ClientInstance *instance : session->getClients()) {
+        if (!instance)
+            continue;
+        instance->messages()->keepFewInMemory(true);
+        instance->readState()->setActiveChannel(Snowflake::Invalid);
+#ifdef ACHERON_HAVE_VIDEO
+        instance->streamWatcher()->stopAll();
+        removeCallView(instance->accountId());
+#endif
+    }
+    if (currentInstance) {
+        currentInstance->forums()->setCurrentForum({});
+        currentInstance->memberList()->clear();
+    }
+    typingTracker->clear();
+    switchChatChannel(Snowflake::Invalid, Snowflake::Invalid);
+
+    // these are made again when they're opened
+    const auto closeUnused = [](auto *&window) {
+        if (!window || window->isVisible())
+            return;
+        window->deleteLater();
+        window = nullptr;
+    };
+    closeUnused(expressionPicker);
+    closeUnused(settingsWindow);
+    closeUnused(accountsWindow);
+    closeUnused(streamPreviewPopup);
+
+    session->getAnimatedImageCache()->dropAll();
+    session->getImageManager()->dropUnpinned();
+    QPixmapCache::clear();
+    Storage::DatabaseManager::instance().releaseMemory();
+}
 #endif
 
 void MainWindow::switchToTabEntry(const TabEntry &entry)
@@ -2507,6 +2681,9 @@ void MainWindow::switchToTabEntry(const TabEntry &entry)
 
 void MainWindow::activateChannel(const TabEntry &entry)
 {
+    if (gaming)
+        return; // the current tab is opened afterwards
+
     channelTreeModel->clearTemporaryThread(entry.channelId);
 
     // update the proxy selected channel so the delegate highlights correctly,
@@ -2779,7 +2956,7 @@ void MainWindow::reselectAfterRepopulation(Snowflake accountId)
 
 void MainWindow::maybeActivatePendingChannel(Core::Snowflake accountId)
 {
-    if (!pendingActiveEntry.has_value() || pendingActiveEntry->accountId != accountId)
+    if (gaming || !pendingActiveEntry.has_value() || pendingActiveEntry->accountId != accountId)
         return;
 
     TabEntry entry = *pendingActiveEntry;
@@ -2790,6 +2967,12 @@ void MainWindow::maybeActivatePendingChannel(Core::Snowflake accountId)
 void MainWindow::saveWindowState()
 {
     QSettings settings;
+
+    if (gaming) {
+        // the rest was saved before
+        settings.setValue(GAMING_GEOMETRY_KEY, saveGeometry());
+        return;
+    }
 
     settings.setValue("layout/geometry", saveGeometry());
     if (mainSplitter)
@@ -2957,6 +3140,10 @@ void MainWindow::setupMenu()
     memberListToggle->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_U));
     connect(memberListToggle, &QAction::toggled, this, [this](bool checked) { setMemberListHidden(!checked); });
 
+#ifndef ACHERON_NO_VOICE
+    setupGamingMode(viewMenu);
+#endif
+
     auto *emojiPickerShortcut = new QAction(this);
     emojiPickerShortcut->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_E));
     addAction(emojiPickerShortcut);
@@ -3091,6 +3278,12 @@ void MainWindow::openSettingsWindow()
         connect(settingsWindow, &SettingsWindow::animateStickersChanged, this, [this](bool enabled) {
             chatView->frameAnimator()->setStickersEnabled(enabled);
         });
+#ifndef ACHERON_NO_VOICE
+        connect(settingsWindow, &SettingsWindow::gamingModeSettingsChanged, this, [this] {
+            applyGamingModeSettings();
+            gamingMode->check();
+        });
+#endif
         connect(settingsWindow, &SettingsWindow::gifSettingsChanged, this, [this]() {
             applyGifSettings(chatView->gifPlayback());
             if (expressionPicker)
@@ -3148,6 +3341,9 @@ void MainWindow::quitFromTray()
 
 void MainWindow::onTypingStart(const Discord::TypingStart &event)
 {
+    if (gaming)
+        return;
+
     // todo im not really sure if i like having this handled here but its not that complex so oh well maybe later
     if (!currentInstance)
         return;
@@ -3376,6 +3572,10 @@ void MainWindow::showUserContextMenu(ClientInstance *instance, Snowflake userId,
 
 void MainWindow::selectChannelInTree(Snowflake accountId, Snowflake channelId)
 {
+#ifndef ACHERON_NO_VOICE
+    gamingMode->setOn(false);
+#endif
+
     ChannelNode *node = channelTreeModel->findChannelTreeNode(channelId, accountId);
     if (!node)
         return;

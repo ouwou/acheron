@@ -165,6 +165,12 @@ void ChannelTreeView::mousePressEvent(QMouseEvent *event)
 void ChannelTreeView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     const QModelIndex proxyIndex = indexAt(event->pos());
+    if (event->button() == Qt::LeftButton && joinsVoiceOnDoubleClick) {
+        if (static_cast<ChannelNode::Type>(proxyIndex.data(ChannelTreeModel::TypeRole).toInt()) == ChannelNode::Type::VoiceChannel)
+            emit joinVoiceChannelRequested(proxyIndex);
+        event->accept();
+        return;
+    }
     if (event->button() == Qt::LeftButton && isParticipantWith(proxyIndex, ChannelTreeModel::IsVoiceLiveRole)) {
         emit watchStreamRequested(proxyIndex);
         event->accept();

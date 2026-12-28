@@ -26,6 +26,9 @@ public:
     void setSelectedChannel(Core::Snowflake channelId, Core::Snowflake accountId);
     Core::Snowflake selectedChannel() const { return selectedChannelId; }
 
+    // only voice channels, and what leads to them
+    void setVoiceOnly(bool only);
+
 public slots:
     void invalidateFilter();
 
@@ -35,6 +38,7 @@ protected:
 
 private:
     bool hasVisibleChildren(const QModelIndex &parent) const;
+    [[nodiscard]] bool hiddenByVoiceOnly(const QModelIndex &sourceIndex) const;
     Core::Snowflake getUserIdForNode(const QModelIndex &index) const;
     bool hasChannelViewPermission(const QModelIndex &sourceIndex) const;
 
@@ -42,6 +46,7 @@ private:
     ChannelTreeModel *channelModel;
     Core::Snowflake selectedChannelId;
     Core::Snowflake selectedAccountId;
+    bool voiceOnly = false;
 };
 
 } // namespace UI

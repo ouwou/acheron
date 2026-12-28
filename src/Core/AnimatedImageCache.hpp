@@ -53,6 +53,7 @@ public:
     // null while fetching or decoding
     AnimatedFramesPtr get(const QUrl &url, const QSize &logicalSize, Snowflake accountId);
     void discard(const QUrl &url, const QSize &logicalSize);
+    void dropAll() { cache.clear(); }
 
 signals:
     void framesReady(const QUrl &url, const QSize &logicalSize, const AnimatedFramesPtr &frames);
