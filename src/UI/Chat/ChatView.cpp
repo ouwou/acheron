@@ -496,6 +496,11 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
         break;
     }
 
+    case Kind::Greeting:
+        if (!hasTextSelection())
+            emit greetingRequested(chatModel->getActiveChannelId(), resolved.ctx.messageId);
+        break;
+
     case Kind::AttachmentVideo:
     case Kind::AttachmentAudio: {
         const auto target = MediaTargets::forRegion(resolved, *region);

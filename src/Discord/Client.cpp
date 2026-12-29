@@ -1176,6 +1176,17 @@ static Core::Result<void> pinResult(const HttpResponse &response)
     return Core::Result<void>::makeError(error.message, error.code);
 }
 
+void Client::greet(Snowflake channelId, Snowflake messageId, Snowflake stickerId, ActionCallback callback)
+{
+    QJsonObject messageReference;
+    messageReference["message_id"] = QString::number(messageId);
+    messageReference["channel_id"] = QString::number(channelId);
+    QJsonObject payload;
+    payload["sticker_ids"] = QJsonArray{ QString::number(stickerId) };
+    payload["message_reference"] = messageReference;
+    httpClient->post("/channels/" + QString::number(channelId) + "/greet", payload, actionHandler("Greeting a new member", std::move(callback)));
+}
+
 void Client::pinMessage(Snowflake channelId, Snowflake messageId, PinCallback callback)
 {
     httpClient->put(pinEndpoint(channelId, messageId), QJsonObject{}, [channelId, messageId, callback](const HttpResponse &response) {

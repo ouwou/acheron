@@ -751,6 +751,11 @@ const char *systemMessageIcon(Discord::MessageType type)
     }
 }
 
+QString greetingText()
+{
+    return QCoreApplication::translate("ChatLayout", "Wave to say hi!");
+}
+
 MessageLayout calculateMessageLayout(const LayoutContext &ctx)
 {
     MessageLayout layout = {};
@@ -975,7 +980,16 @@ MessageLayout calculateMessageLayout(const LayoutContext &ctx)
                           .arg(QString::number(static_cast<quint64>(ctx.forwardOrigin.channelId))) });
     }
 
-    layout.reactionsTop = layout.stickersTop + layout.stickersTotalHeight + forwardOriginHeight;
+    int greetingTotalHeight = 0;
+    if (ctx.canGreet) {
+        const int width = 2 * greetingPadding() + systemIconSize() + padding() + fm.horizontalAdvance(greetingText());
+        layout.greetingRect = QRect(textLeft, layout.stickersTop + layout.stickersTotalHeight + forwardOriginHeight + padding() / 2, std::min(width, textWidth), greetingHeight());
+        greetingTotalHeight = greetingHeight() + padding();
+        totalHeight += greetingTotalHeight;
+        layout.hitRegions.append({ HitRegion::Kind::Greeting, layout.greetingRect, -1, -1, {} });
+    }
+
+    layout.reactionsTop = layout.stickersTop + layout.stickersTotalHeight + forwardOriginHeight + greetingTotalHeight;
     layout.reactionsTotalHeight = 0;
 
     if (!ctx.reactions.isEmpty()) {
@@ -1252,6 +1266,7 @@ LayoutContext buildContext(const QModelIndex &index, const QFont &font, const QR
     ctx.isSystemMessage = index.data(ChatModel::IsSystemMessageRole).toBool();
     ctx.messageType = static_cast<Discord::MessageType>(index.data(ChatModel::MessageTypeRole).toInt());
     ctx.forwardOrigin = index.data(ChatModel::ForwardOriginRole).value<ForwardOriginData>();
+    ctx.canGreet = index.data(ChatModel::CanGreetRole).toBool();
     ctx.model = qobject_cast<const ChatModel *>(index.model());
     ctx.messageId = index.data(ChatModel::MessageIdRole).toULongLong();
 

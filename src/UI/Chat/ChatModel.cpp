@@ -929,6 +929,8 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
         return msg.isPinned();
     case MessageFlagsRole:
         return msg.flags.hasValue() ? static_cast<qint64>(msg.flags.get()) : qint64(0);
+    case CanGreetRole:
+        return isGreetable(msg);
     case MessageTypeRole:
         return static_cast<int>(msg.type.get());
     case IsForwardedRole:
@@ -1316,6 +1318,47 @@ void ChatModel::prunePreviewCaches(const Discord::Message &msg)
         if (att.proxyUrl.hasValue())
             localPixmapCache.remove(QUrl(*att.proxyUrl));
     }
+}
+
+void ChatModel::setCanGreet(bool can)
+{
+    if (canGreet == can)
+        return;
+    canGreet = can;
+    for (int row = 0; row < messages.size(); row++) {
+        const Discord::Message &message = messages[row];
+        if (message.type.valueOr(Discord::MessageType::DEFAULT) == Discord::MessageType::USER_JOIN)
+            refreshGreeting(row);
+    }
+}
+
+void ChatModel::setGreeted(Snowflake messageId, bool greeted)
+{
+    if (greeted)
+        greetedMessages.insert(messageId);
+    else
+        greetedMessages.remove(messageId);
+
+    for (int row = 0; row < messages.size(); row++) {
+        if (messages[row].id == messageId)
+            refreshGreeting(row);
+    }
+}
+
+void ChatModel::refreshGreeting(int row)
+{
+    sizeCache.remove(messages[row].id);
+    emit dataChanged(index(row, 0), index(row, 0), { CanGreetRole, CachedSizeRole });
+}
+
+bool ChatModel::isGreetable(const Discord::Message &message) const
+{
+    static constexpr int GREETABLE_DAYS = 7;
+    return canGreet &&
+           message.type.valueOr(Discord::MessageType::DEFAULT) == Discord::MessageType::USER_JOIN &&
+           message.author.hasValue() && message.author->id.get() != currentAccountId &&
+           message.timestamp.get().daysTo(QDateTime::currentDateTimeUtc()) < GREETABLE_DAYS &&
+           !greetedMessages.contains(message.id.get());
 }
 
 void ChatModel::setAccount(Snowflake accountId)
