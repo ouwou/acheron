@@ -9,7 +9,9 @@
 #include "Core/ClientInstance.hpp"
 #include "Core/RelationshipManager.hpp"
 #include "Core/UserManager.hpp"
+#include "Discord/ApiError.hpp"
 #include "Discord/Client.hpp"
+#include "UI/Dialogs/ConfirmPopup.hpp"
 
 namespace Acheron {
 namespace UI {
@@ -99,11 +101,7 @@ void RequestsPage::rebuild()
             const QString detail = rel.isSpamRequest.valueOr(false) ? tr("Possible spam") : QString();
             QList<QPair<QString, std::function<void()>>> actions;
             if (isIncoming) {
-                actions.append({ tr("Accept"), [this, client, userId] {
-                                    runAction(tr("accept the friend request"), [client, userId](auto done) {
-                                        client->acceptFriendRequest(userId, [done](const auto &r) { done(r.success(), r.error); });
-                                    });
-                                } });
+                actions.append({ tr("Accept"), [this, userId] { acceptFriendRequest(userId, false); } });
             }
             actions.append({ isIncoming ? tr("Ignore") : tr("Cancel"), [this, client, userId] {
                                 runAction(tr("remove the friend request"), [client, userId](auto done) {
@@ -210,6 +208,32 @@ void RequestsPage::addRow(const QString &name, const QString &detail, const QLis
         layout->addWidget(button, 0, Qt::AlignVCenter);
     }
     rows->addWidget(row);
+}
+
+void RequestsPage::acceptFriendRequest(Core::Snowflake userId, bool confirmedStranger)
+{
+    if (!instance)
+        return;
+    runAction(tr("accept the friend request"), [this, userId, confirmedStranger](auto done) {
+        instance->discord()->acceptFriendRequest(userId, confirmedStranger, [self = QPointer<RequestsPage>(this), userId, confirmedStranger, done](const Core::Result<void> &result) {
+            if (!self || confirmedStranger || result.code != Discord::ApiError::StrangerNotConfirmed) {
+                done(result.success(), result.error);
+                return;
+            }
+            self->confirmStranger(userId);
+        });
+    });
+}
+
+void RequestsPage::confirmStranger(Core::Snowflake userId)
+{
+    if (!instance)
+        return;
+    const QString name = instance->users()->getDisplayName(userId).toHtmlEscaped();
+    auto *popup = new ConfirmPopup(tr("Accept Friend Request"), tr("You and <b>%1</b> have no friends or small servers in common. Only accept if you know them.").arg(name), tr("Accept"), this);
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    connect(popup, &QDialog::accepted, this, [this, userId] { acceptFriendRequest(userId, true); });
+    popup->open();
 }
 
 void RequestsPage::runAction(const QString &what, const std::function<void(std::function<void(bool, const QString &)>)> &call)

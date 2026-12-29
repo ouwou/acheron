@@ -38,6 +38,8 @@ private:
     void rebuild();
     void addSection(const QString &title);
     void addRow(const QString &name, const QString &detail, const QList<QPair<QString, std::function<void()>>> &actions);
+    void acceptFriendRequest(Core::Snowflake userId, bool confirmedStranger);
+    void confirmStranger(Core::Snowflake userId);
     void runAction(const QString &what, const std::function<void(std::function<void(bool, const QString &)>)> &call);
 
     QPointer<Core::ClientInstance> instance;

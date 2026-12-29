@@ -1230,9 +1230,10 @@ void Client::reopenThread(Snowflake threadId, ThreadReopenCallback callback)
     });
 }
 
-void Client::acceptFriendRequest(Snowflake userId, ActionCallback callback)
+void Client::acceptFriendRequest(Snowflake userId, bool confirmedStranger, ActionCallback callback)
 {
-    httpClient->send(HttpClient::Method::PUT, "/users/@me/relationships/" + QString::number(userId), "{}", {},
+    const QByteArray body = confirmedStranger ? R"({"confirm_stranger_request":true})" : "{}";
+    httpClient->send(HttpClient::Method::PUT, "/users/@me/relationships/" + QString::number(userId), body, {},
                      actionHandler("Accepting friend request", std::move(callback)));
 }
 

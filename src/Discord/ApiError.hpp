@@ -22,6 +22,7 @@ struct ApiError
     static constexpr int FileTooLarge = 50045;
     static constexpr int InvalidThreadArchiveState = 50083;
     static constexpr int CannotResizeAnimated = 50138;
+    static constexpr int StrangerNotConfirmed = 80013;
     static constexpr int TooManyThreads = 160006;
     static constexpr int TooManyAnnouncementThreads = 160007;
 

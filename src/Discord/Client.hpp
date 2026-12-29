@@ -252,7 +252,8 @@ public:
 
     // friend requests: accepting an incoming one makes you friends; removing ignores an incoming
     // request, cancels an outgoing one, or unfriends
-    void acceptFriendRequest(Snowflake userId, ActionCallback callback);
+    // without confirmedStranger it fails with StrangerNotConfirmed for someone you have nothing in common with
+    void acceptFriendRequest(Snowflake userId, bool confirmedStranger, ActionCallback callback);
     void removeRelationship(Snowflake userId, ActionCallback callback);
     // DMs from people you don't share a friendship with can arrive as message requests
     void acceptMessageRequest(Snowflake channelId, ActionCallback callback);
