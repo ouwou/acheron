@@ -65,7 +65,7 @@ QString DatabaseManager::openCacheDatabase(Core::Snowflake accountId)
 
     QSqlDatabase db = QSqlDatabase::addDatabase("QSQLITE", connName);
 
-    bool inMemory = QSettings().value("general/in_memory_cache", false).toBool();
+    bool inMemory = cacheShared || QSettings().value("general/in_memory_cache", false).toBool();
     if (inMemory) {
         db.setDatabaseName(":memory:");
     } else {

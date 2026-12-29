@@ -79,8 +79,11 @@ int main(int argc, char *argv[])
     App app(argc, argv);
     app.setDesktopFileName("io.github.ouwou.acheron");
 
+    // unless more are allowed, opening it again shows the one that's running
     Core::SingleInstance instance;
-    if (!instance.claimOrShowRunning())
+    if (QSettings().value("general/allow_multiple_instances", false).toBool())
+        Storage::DatabaseManager::instance().setCacheShared(!instance.claim());
+    else if (!instance.claimOrShowRunning())
         return 0;
     if (!Core::Theme::Manager::startsWithSystemStyle())
         app.setStyle("Fusion");
