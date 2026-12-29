@@ -50,7 +50,7 @@ public:
     void setPoppedOut(bool out);
 
     [[nodiscard]] bool isCollapsed() const { return collapsed; }
-    [[nodiscard]] bool isCompact() const { return !poppedOut && (collapsed || !videoPresent); }
+    [[nodiscard]] bool isCompact() const { return !poppedOut && (collapsed || !stageUsed); }
     void setCollapsed(bool value);
     void reveal();
 
@@ -85,6 +85,7 @@ private:
     void setFocusedTile(std::optional<TileKey> key);
     void pushFocusToVideo();
     void layoutTiles();
+    [[nodiscard]] bool hasDockedTile() const;
     void onStatsShownChanged(bool shown);
     void refreshStats();
     [[nodiscard]] QStringList statsOf(const CallTile &tile) const;
@@ -137,6 +138,7 @@ private:
 
     QPointer<QWidget> dock;
     bool videoPresent = false;
+    bool stageUsed = false; // not when what has video is popped out
     bool poppedOut = false;
     bool collapsed = false;
     bool collapsedByHand = false;

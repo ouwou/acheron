@@ -216,7 +216,6 @@ void CallView::rebuild()
     if (videoStarted && !collapsedByHand)
         collapsed = false;
     participantList->refresh();
-    applyChrome();
 
     for (auto it = tiles.begin(); it != tiles.end();) {
         const TileKey key = it->first;
@@ -228,6 +227,7 @@ void CallView::rebuild()
         if (!tileAt(key))
             addTile(key);
     }
+    applyChrome();
     for (auto &entry : tiles)
         refreshTile(*entry.second);
 
@@ -436,6 +436,11 @@ int CallView::rank(const CallTile &tile) const
     return tile.hasCamera() || isOwnCamera(key) ? 1 : 3;
 }
 
+bool CallView::hasDockedTile() const
+{
+    return std::any_of(tiles.begin(), tiles.end(), [](const auto &entry) { return !entry.second->isPoppedOut(); });
+}
+
 void CallView::layoutTiles()
 {
     QList<CallTile *> order;
@@ -531,11 +536,13 @@ void CallView::setTilePoppedOut(const TileKey &key, bool out)
         tile->popOut(tile->surface()->caption(), [this, key] { setTilePoppedOut(key, false); });
     else
         tile->dockIn(stage);
+    applyChrome();
 
     if (focused == key)
         setFocusedTile(std::nullopt);
     else
         layoutTiles();
+    emit presenceChanged();
 }
 
 // non-blocking: the view or the tile may go away while it is up
@@ -763,12 +770,13 @@ void CallView::applyChrome()
 {
     const bool barOnly = !poppedOut && collapsed;
     const bool fullScreen = poppedOut && isFullScreen();
-    const bool listed = !videoPresent && !barOnly;
-    controls->apply({ .poppedOut = poppedOut, .fullScreen = fullScreen, .collapsed = collapsed, .videoPresent = videoPresent });
-    stage->setVisible(videoPresent && !barOnly);
-    participantList->setMinimumWidth(videoPresent ? USER_LIST_WIDTH : 0);
-    participantList->setMaximumWidth(videoPresent ? USER_LIST_WIDTH : QWIDGETSIZE_MAX);
-    participantList->setVisible(listed || (videoPresent && !barOnly && !fullScreen && userListBesideVideo));
+    stageUsed = videoPresent && hasDockedTile();
+    const bool listed = !stageUsed && !barOnly;
+    controls->apply({ .poppedOut = poppedOut, .fullScreen = fullScreen, .collapsed = collapsed, .videoPresent = videoPresent, .stageUsed = stageUsed });
+    stage->setVisible(stageUsed && !barOnly);
+    participantList->setMinimumWidth(stageUsed ? USER_LIST_WIDTH : 0);
+    participantList->setMaximumWidth(stageUsed ? USER_LIST_WIDTH : QWIDGETSIZE_MAX);
+    participantList->setVisible(listed || (stageUsed && !barOnly && !fullScreen && userListBesideVideo));
     setMaximumHeight(isCompact() ? controls->sizeHint().height() + (listed ? participantList->wantedHeight() : 0) : QWIDGETSIZE_MAX);
 }
 

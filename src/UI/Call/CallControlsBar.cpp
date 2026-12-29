@@ -222,7 +222,7 @@ void CallControlsBar::apply(const Chrome &chrome)
 
     nonVideoCheck->setVisible(chrome.videoPresent && !barOnly);
     othersButton->setVisible(othersToggleAvailable && !barOnly);
-    userListButton->setVisible(chrome.videoPresent && !barOnly);
+    userListButton->setVisible(chrome.stageUsed && !barOnly);
     statsButton->setVisible(chrome.videoPresent && !barOnly);
     popOutButton->setVisible(chrome.videoPresent || chrome.poppedOut);
     fullScreenButton->setVisible(chrome.videoPresent || chrome.poppedOut);
