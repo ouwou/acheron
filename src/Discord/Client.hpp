@@ -269,6 +269,10 @@ public:
                         const QList<Snowflake> &added, const QList<Snowflake> &removed, ActionCallback callback);
     void setMemberNickname(Snowflake guildId, Snowflake userId, const QString &nick, ActionCallback callback);
     void setMemberTimeout(Snowflake guildId, Snowflake userId, const QDateTime &until, const std::optional<QString> &reason, ActionCallback callback);
+    void setMemberServerMuted(Snowflake guildId, Snowflake userId, bool muted, ActionCallback callback);
+    void setMemberServerDeafened(Snowflake guildId, Snowflake userId, bool deafened, ActionCallback callback);
+    // an invalid channel disconnects them
+    void moveMemberToVoiceChannel(Snowflake guildId, Snowflake userId, Snowflake channelId, ActionCallback callback);
     void kickMember(Snowflake guildId, Snowflake userId, const QString &reason, ActionCallback callback);
     void banMember(Snowflake guildId, Snowflake userId, int deleteMessageSeconds, const QString &reason, ActionCallback callback);
     void unbanMember(Snowflake guildId, Snowflake userId, ActionCallback callback);

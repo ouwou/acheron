@@ -1961,6 +1961,27 @@ void Client::setMemberTimeout(Snowflake guildId, Snowflake userId, const QDateTi
                      memberUpdateHandler(guildId, "Timing out a member", std::move(callback)));
 }
 
+void Client::setMemberServerMuted(Snowflake guildId, Snowflake userId, bool muted, ActionCallback callback)
+{
+    Core::OrderedJson body;
+    body.insert("mute", muted);
+    httpClient->patch(memberEndpoint(guildId, userId), body, memberUpdateHandler(guildId, "Server muting a member", std::move(callback)));
+}
+
+void Client::setMemberServerDeafened(Snowflake guildId, Snowflake userId, bool deafened, ActionCallback callback)
+{
+    Core::OrderedJson body;
+    body.insert("deaf", deafened);
+    httpClient->patch(memberEndpoint(guildId, userId), body, memberUpdateHandler(guildId, "Server deafening a member", std::move(callback)));
+}
+
+void Client::moveMemberToVoiceChannel(Snowflake guildId, Snowflake userId, Snowflake channelId, ActionCallback callback)
+{
+    Core::OrderedJson body;
+    body.insert("channel_id", channelId.isValid() ? QJsonValue(QString::number(channelId)) : QJsonValue());
+    httpClient->patch(memberEndpoint(guildId, userId), body, memberUpdateHandler(guildId, "Moving a member in voice", std::move(callback)));
+}
+
 void Client::kickMember(Snowflake guildId, Snowflake userId, const QString &reason, ActionCallback callback)
 {
     const QString endpoint = memberEndpoint(guildId, userId) + "?reason=" + QString::fromLatin1(encodeUriComponent(reason));

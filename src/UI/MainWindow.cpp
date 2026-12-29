@@ -3345,6 +3345,11 @@ void MainWindow::showUserContextMenu(ClientInstance *instance, Snowflake userId,
         });
     });
 
+#ifndef ACHERON_NO_VOICE
+    MemberModeration::addVoiceActions(&menu, this, instance, guildId, userId);
+    menu.addSeparator();
+#endif
+
     if (guildId.isValid() && instance) {
         const auto target = MemberModeration::targetFor(instance, guildId, userId);
         const bool moderationAddsRolesMenu = target && MemberModeration::canEditRoles(instance, *target);
