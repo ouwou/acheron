@@ -20,8 +20,13 @@
 #include <QVBoxLayout>
 #include <QWidgetAction>
 
+#include <algorithm>
 #include <memory>
+#include <tuple>
 
+#ifndef ACHERON_NO_VOICE
+#include "Core/Audio/VoiceManager.hpp"
+#endif
 #include "Core/ClientInstance.hpp"
 #include "Core/PermissionComputer.hpp"
 #include "Core/RoleHierarchy.hpp"
@@ -185,6 +190,27 @@ const char *const BanReasons[] = {
     QT_TRANSLATE_NOOP("MemberModeration", "Compromised or hacked account"),
     QT_TRANSLATE_NOOP("MemberModeration", "Breaking server rules"),
 };
+
+#ifndef ACHERON_NO_VOICE
+// as in the channel list: the ones without a category first
+QList<Discord::Channel> voiceChannelsInOrder(const QList<Discord::Channel> &channels)
+{
+    QHash<Core::Snowflake, int> categoryPositions;
+    QList<Discord::Channel> voice;
+    for (const Discord::Channel &channel : channels) {
+        if (channel.type.get() == Discord::ChannelType::GUILD_CATEGORY)
+            categoryPositions.insert(channel.id.get(), channel.position.valueOr(0));
+        else if (Discord::isVoiceType(channel.type.get()))
+            voice.append(channel);
+    }
+    const auto place = [&](const Discord::Channel &channel) {
+        const Core::Snowflake category = channel.parentId.hasValue() ? channel.parentId.get() : Core::Snowflake();
+        return std::tuple(categoryPositions.value(category, -1), quint64(category), channel.position.valueOr(0), quint64(channel.id.get()));
+    };
+    std::sort(voice.begin(), voice.end(), [&](const Discord::Channel &a, const Discord::Channel &b) { return place(a) < place(b); });
+    return voice;
+}
+#endif
 
 using DialogOpener = void (*)(QWidget *, Core::ClientInstance *, const MemberModerationTarget &);
 
@@ -568,6 +594,69 @@ void addModerationActions(QMenu *menu, QWidget *dialogParent, Core::ClientInstan
     if (bannable)
         addDialogAction(tr("Ban %1").arg(target.username), &ban);
 }
+
+#ifndef ACHERON_NO_VOICE
+void addVoiceActions(QMenu *menu, QWidget *dialogParent, Core::ClientInstance *instance, Core::Snowflake guildId, Core::Snowflake userId)
+{
+    if (!instance || !guildId.isValid() || userId == instance->accountId())
+        return;
+    const auto state = instance->voice()->voiceStateForUser(userId);
+    if (!state || !state->channel().isValid())
+        return;
+    const Core::Snowflake current = state->channel();
+    const auto channels = instance->getGuildChannels(guildId);
+    const bool isInThisServer = std::any_of(channels.begin(), channels.end(), [&](const Discord::Channel &channel) { return channel.id.get() == current; });
+    if (!isInThisServer)
+        return;
+
+    const auto canIn = [instance](Core::Snowflake channelId, Discord::Permissions permissions) {
+        return instance->permissions()->hasChannelPermission(instance->accountId(), channelId, permissions);
+    };
+    const bool canMute = canIn(current, Permission::MUTE_MEMBERS);
+    const bool canDeafen = canIn(current, Permission::DEAFEN_MEMBERS);
+    const bool canMove = canIn(current, Permission::MOVE_MEMBERS);
+    if (!canMute && !canDeafen && !canMove)
+        return;
+
+    QPointer<Core::ClientInstance> instanceGuard(instance);
+    const auto report = [parentGuard = QPointer<QWidget>(dialogParent)](const Core::Result<void> &result) { reportFailure(parentGuard, result); };
+
+    menu->addSeparator();
+    if (canMute) {
+        QAction *mute = menu->addAction(tr("Server Mute"));
+        mute->setCheckable(true);
+        mute->setChecked(state->mute.valueOr(false));
+        QObject::connect(mute, &QAction::triggered, menu, [=](bool checked) {
+            if (instanceGuard)
+                instanceGuard->discord()->setMemberServerMuted(guildId, userId, checked, report);
+        });
+    }
+    if (canDeafen) {
+        QAction *deafen = menu->addAction(tr("Server Deafen"));
+        deafen->setCheckable(true);
+        deafen->setChecked(state->deaf.valueOr(false));
+        QObject::connect(deafen, &QAction::triggered, menu, [=](bool checked) {
+            if (instanceGuard)
+                instanceGuard->discord()->setMemberServerDeafened(guildId, userId, checked, report);
+        });
+    }
+    if (canMove) {
+        const auto moveTo = [=](Core::Snowflake channelId) {
+            if (instanceGuard)
+                instanceGuard->discord()->moveMemberToVoiceChannel(guildId, userId, channelId, report);
+        };
+        QMenu *moveMenu = menu->addMenu(tr("Move To"));
+        for (const Discord::Channel &channel : voiceChannelsInOrder(channels)) {
+            const Core::Snowflake channelId = channel.id.get();
+            if (channelId == current || !canIn(channelId, Permission::VIEW_CHANNEL | Permission::CONNECT))
+                continue;
+            moveMenu->addAction(QString(channel.name.get()).replace(QLatin1Char('&'), QLatin1String("&&")), menu, [moveTo, channelId]() { moveTo(channelId); });
+        }
+        moveMenu->setEnabled(!moveMenu->isEmpty());
+        menu->addAction(tr("Disconnect"), menu, [moveTo]() { moveTo(Core::Snowflake::Invalid); });
+    }
+}
+#endif
 
 } // namespace MemberModeration
 } // namespace UI

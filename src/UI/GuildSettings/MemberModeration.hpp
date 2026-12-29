@@ -49,6 +49,10 @@ void changeNickname(QWidget *parent, Core::ClientInstance *instance, const Membe
 
 void addRolesMenu(QMenu *menu, QWidget *dialogParent, Core::ClientInstance *instance, const MemberModerationTarget &target);
 void addModerationActions(QMenu *menu, QWidget *dialogParent, Core::ClientInstance *instance, const MemberModerationTarget &target);
+#ifndef ACHERON_NO_VOICE
+// for someone who's in one of the server's voice channels
+void addVoiceActions(QMenu *menu, QWidget *dialogParent, Core::ClientInstance *instance, Core::Snowflake guildId, Core::Snowflake userId);
+#endif
 
 } // namespace MemberModeration
 } // namespace UI
