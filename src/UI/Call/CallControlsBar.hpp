@@ -35,6 +35,7 @@ public:
         bool fullScreen = false;
         bool collapsed = false;
         bool videoPresent = false;
+        bool stageUsed = false;
     };
     void apply(const Chrome &chrome);
     void setSummary(const QString &text);
