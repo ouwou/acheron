@@ -5,6 +5,8 @@
 #include "Core/Snowflake.hpp"
 #include "UI/GuildSettings/GuildSettingsSection.hpp"
 
+class QMenu;
+
 namespace Acheron {
 namespace UI {
 
@@ -18,6 +20,7 @@ public:
 
     void setModel(QAbstractItemModel *model) override;
     void setGuildSettingsProvider(GuildSettingsAccess::SectionsProvider provider);
+    void addServerActions(QMenu *menu, Core::Snowflake accountId, Core::Snowflake guildId, Core::Snowflake ownerId);
 
 signals:
     void accountHomeClicked(Core::Snowflake accountId);

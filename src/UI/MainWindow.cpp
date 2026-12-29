@@ -30,6 +30,7 @@
 #include "ChannelList/ChannelFilterProxyModel.hpp"
 #include "ChannelList/ChannelDelegate.hpp"
 #include "ChannelList/ChannelTreeView.hpp"
+#include "ChannelList/ServerHeader.hpp"
 #include "ChannelList/ServerRailView.hpp"
 #include "ChannelList/ServerRailModel.hpp"
 #include "ChannelList/ServerRailDelegate.hpp"
@@ -995,7 +996,7 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
     connect(instance, &Core::ClientInstance::guildUpdated, this, [this, instance](const Discord::Guild &guild) {
         channelTreeModel->updateGuild(guild, instance->accountId());
         if (railHasSelection && !railSelectedIsHome && railSelectedAccountId == instance->accountId() && railSelectedGuildId == guild.id.get())
-            guildHeaderLabel->setText(guild.name);
+            serverHeader->setTitle(guild.name, true);
     });
 
     connect(instance, &Core::ClientInstance::guildRemoved, this,
@@ -1446,14 +1447,9 @@ void MainWindow::setupUi()
     serverRail->setGuildSettingsProvider(std::bind_front(&MainWindow::guildSettingsSections, this));
     connect(serverRail, &ServerRailView::guildSettingsRequested, this, &MainWindow::openGuildSettings);
 
-    guildHeaderLabel = new QLabel(this);
-    guildHeaderLabel->setContentsMargins(12, 8, 12, 8);
-    {
-        QFont headerFont = guildHeaderLabel->font();
-        headerFont.setBold(true);
-        guildHeaderLabel->setFont(headerFont);
-    }
-    guildHeaderLabel->hide();
+    serverHeader = new ServerHeader(this);
+    connect(serverHeader, &ServerHeader::clicked, this, &MainWindow::showServerMenu);
+    serverHeader->hide();
 
     auto *rightSideWidget = new QWidget(central);
     auto *rightLayout = new QVBoxLayout(rightSideWidget);
@@ -2089,8 +2085,8 @@ QWidget *MainWindow::buildLeftSide()
         auto *v = new QVBoxLayout(secondary);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
-        v->addWidget(guildHeaderLabel, 0);
-        guildHeaderLabel->setVisible(!guildHeaderLabel->text().isEmpty());
+        v->addWidget(serverHeader, 0);
+        serverHeader->setVisible(!serverHeader->text().isEmpty());
         channelTree->show();
         v->addWidget(channelTree, 1);
 #ifndef ACHERON_NO_VOICE
@@ -2138,8 +2134,8 @@ void MainWindow::setChannelListMode(ChannelListMode mode)
     channelTree->hide();
     serverRail->setParent(this);
     serverRail->hide();
-    guildHeaderLabel->setParent(this);
-    guildHeaderLabel->hide();
+    serverHeader->setParent(this);
+    serverHeader->hide();
 #ifndef ACHERON_NO_VOICE
     if (voiceStatusBar) {
         voiceStatusBar->setParent(this);
@@ -2198,8 +2194,8 @@ void MainWindow::onRailGuildSelected(Snowflake accountId, Snowflake guildId)
 
     serverRailModel->setSelected(ServerRailModel::Kind::Server, accountId, guildId);
     QString guildName = src.data(Qt::DisplayRole).toString();
-    guildHeaderLabel->setText(guildName);
-    guildHeaderLabel->setVisible(!guildName.isEmpty());
+    serverHeader->setTitle(guildName, true);
+    serverHeader->setVisible(!guildName.isEmpty());
     railHasSelection = true;
     railSelectedIsHome = false;
     railSelectedAccountId = accountId;
@@ -2209,6 +2205,19 @@ void MainWindow::onRailGuildSelected(Snowflake accountId, Snowflake guildId)
     s.setValue("ui/rail/lastAccountId", static_cast<qulonglong>(accountId));
     s.setValue("ui/rail/lastGuildId", static_cast<qulonglong>(guildId));
     s.setValue("ui/rail/lastIsHome", false);
+}
+
+void MainWindow::showServerMenu()
+{
+    if (!railHasSelection || railSelectedIsHome)
+        return;
+    const QModelIndex server = channelTreeModel->serverIndex(railSelectedAccountId, railSelectedGuildId);
+    if (!server.isValid())
+        return;
+
+    QMenu menu(this);
+    serverRail->addServerActions(&menu, railSelectedAccountId, railSelectedGuildId, Snowflake(server.data(ChannelTreeModel::OwnerIdRole).toULongLong()));
+    menu.exec(serverHeader->mapToGlobal(serverHeader->rect().bottomLeft()));
 }
 
 void MainWindow::onRailAccountHomeSelected(Snowflake accountId)
@@ -2223,8 +2232,8 @@ void MainWindow::onRailAccountHomeSelected(Snowflake accountId)
     channelTree->setRootIndex(proxy);
 
     serverRailModel->setSelected(ServerRailModel::Kind::AccountHome, accountId, accountId);
-    guildHeaderLabel->setText(tr("Direct Messages"));
-    guildHeaderLabel->show();
+    serverHeader->setTitle(tr("Direct Messages"), false);
+    serverHeader->show();
     railHasSelection = true;
     railSelectedIsHome = true;
     railSelectedAccountId = accountId;
@@ -2293,8 +2302,8 @@ void MainWindow::selectInitialRailItem()
         }
     }
 
-    guildHeaderLabel->clear();
-    guildHeaderLabel->hide();
+    serverHeader->setTitle({}, false);
+    serverHeader->hide();
 }
 
 void MainWindow::applyPendingRailSelection(Snowflake accountId)
