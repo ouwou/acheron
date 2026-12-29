@@ -227,6 +227,27 @@ static void drawSystemMessageIcon(QPainter *painter, const QStyleOptionViewItem 
     painter->restore();
 }
 
+static void drawGreeting(QPainter *painter, const QStyleOptionViewItem &option, const QRect &rect)
+{
+    const QColor text = option.palette.text().color();
+    const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+    const int iconSize = ChatLayout::systemIconSize();
+    QRect content = rect.adjusted(ChatLayout::greetingPadding(), 0, -ChatLayout::greetingPadding(), 0);
+    const QRect iconRect(content.left(), content.center().y() - iconSize / 2, iconSize, iconSize);
+    content.setLeft(iconRect.right() + 1 + ChatLayout::padding());
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing);
+    painter->setPen(QPen(option.palette.mid().color(), 1));
+    painter->setBrush(option.palette.alternateBase());
+    painter->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+    painter->drawPixmap(iconRect, Core::Theme::Icons::pixmap(Core::Theme::Icons::Name::Hand, iconSize, text, dpr));
+    painter->setFont(option.font);
+    painter->setPen(text);
+    painter->drawText(content, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(option.font).elidedText(ChatLayout::greetingText(), Qt::ElideRight, content.width()));
+    painter->restore();
+}
+
 static void drawUploadProgress(QPainter *painter, const QRect &barRect, qint64 sent, qint64 total, const QPalette &palette)
 {
     qreal fraction = total > 0 ? qBound(0.0, qreal(sent) / qreal(total), 1.0) : 0.0;
@@ -1000,6 +1021,9 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                           Qt::AlignLeft | Qt::AlignVCenter,
                           originFm.elidedText(ctx.forwardOrigin.text, Qt::ElideRight, textRect.width()));
     }
+
+    if (!layout.greetingRect.isNull())
+        drawGreeting(painter, option, layout.greetingRect);
 
     QList<ReactionData> reactions = ctx.reactions;
 

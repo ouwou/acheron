@@ -243,6 +243,9 @@ public:
     using ResultCallback = std::function<void(const Core::Result<T> &)>;
     using ActionCallback = ResultCallback<void>;
 
+    // replies to someone's join message with one sticker
+    void greet(Snowflake channelId, Snowflake messageId, Snowflake stickerId, ActionCallback callback);
+
     void fetchReactors(Snowflake channelId, Snowflake messageId, const QString &reactionKey, bool isBurst, int limit, std::optional<Snowflake> after, ResultCallback<QList<User>> callback);
 
     void fetchGuildProfile(Snowflake guildId, ResultCallback<GuildProfileEdit> callback);

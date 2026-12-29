@@ -132,6 +132,15 @@ constexpr int forwardOriginIconGap() noexcept
 {
     return 4;
 }
+constexpr int greetingHeight() noexcept
+{
+    return 28;
+}
+constexpr int greetingPadding() noexcept
+{
+    return 10;
+}
+QString greetingText();
 inline QFont forwardOriginFont(const QFont &base)
 {
     QFont font = base;
@@ -235,6 +244,7 @@ struct HitRegion
         EmbedLink,
 
         ForwardOrigin,
+        Greeting,
     };
 
     Kind kind;
@@ -277,6 +287,7 @@ struct MessageLayout
     int stickersTotalHeight;
 
     QRect forwardOriginRect;
+    QRect greetingRect;
 
     int reactionsTop;
     QList<ReactionLayout> reactionLayouts;
@@ -304,6 +315,7 @@ struct LayoutContext
     QList<ReactionData> reactions;
     ReplyData replyData;
     ForwardOriginData forwardOrigin;
+    bool canGreet = false;
 
     bool isSystemMessage = false;
     Discord::MessageType messageType = Discord::MessageType::DEFAULT;

@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QSettings>
 #include <QSystemTrayIcon>
 
@@ -149,6 +150,27 @@ bool canAddReactionsIn(Core::ClientInstance *instance, Core::Snowflake channelId
     if (isArchivedThread(channel))
         return false;
     return !guildId.isValid() || hasPermissionIn(instance, channel, channelId, Discord::Permission::ADD_REACTIONS);
+}
+
+bool canGreetIn(Core::ClientInstance *instance, Core::Snowflake channelId, Core::Snowflake guildId)
+{
+    const std::optional<Discord::Guild> guild = guildId.isValid() ? instance->getGuild(guildId) : std::nullopt;
+    return guild &&
+           !guild->systemChannelFlags.valueOr(Discord::SystemChannelFlags()).testFlag(Discord::SystemChannelFlag::SUPPRESS_JOIN_NOTIFICATION_REPLIES) &&
+           instance->permissions()->hasChannelPermission(instance->accountId(), channelId, Discord::Permission::SEND_MESSAGES);
+}
+
+// waves from the sticker packs everyone has, one is picked at random like in the official client
+Core::Snowflake randomWaveSticker()
+{
+    static constexpr quint64 WAVES[] = {
+        749054660769218631, // Wumpus
+        751606379340365864, // Nelly
+        754108890559283200, // Clyde
+        781291131828699156, // Choco
+        816086581509095424, // Doggo
+    };
+    return WAVES[QRandomGenerator::global()->bounded(int(std::size(WAVES)))];
 }
 
 // the official client keeps an edited reply from pinging its author when the original reply didn't
@@ -539,6 +561,7 @@ void MainWindow::switchChatChannel(Core::Snowflake channelId, Core::Snowflake gu
     typingTracker->setActiveChannel(channelId);
     messageInput->clearReplyTarget();
     chatView->setCanAddReactions(currentInstance && canAddReactionsIn(currentInstance, channelId, guildId));
+    chatModel->setCanGreet(currentInstance && canGreetIn(currentInstance, channelId, guildId));
 }
 
 // Session destroys a ClientInstance as soon as it reports Disconnected, so every
@@ -994,6 +1017,8 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
 
     connect(instance, &Core::ClientInstance::guildUpdated, this, [this, instance](const Discord::Guild &guild) {
         channelTreeModel->updateGuild(guild, instance->accountId());
+        if (instance == currentInstance && chatModel->getActiveGuildId() == guild.id.get())
+            chatModel->setCanGreet(canGreetIn(instance, chatModel->getActiveChannelId(), guild.id.get()));
         if (railHasSelection && !railSelectedIsHome && railSelectedAccountId == instance->accountId() && railSelectedGuildId == guild.id.get())
             guildHeaderLabel->setText(guild.name);
     });
@@ -1855,6 +1880,18 @@ void MainWindow::setupUi()
     connect(messageInput, &MessageInput::emojiPickerRequested, this, [this](const QRect &globalAnchor) { openChatPicker(ExpressionPicker::Tab::Emoji, globalAnchor); });
     connect(messageInput, &MessageInput::gifPickerRequested, this, [this](const QRect &globalAnchor) { openChatPicker(ExpressionPicker::Tab::Gifs, globalAnchor); });
 
+    connect(chatView, &ChatView::greetingRequested, this, [this](Snowflake channelId, Snowflake messageId) {
+        if (!currentInstance)
+            return;
+        chatModel->setGreeted(messageId, true);
+        QPointer<MainWindow> self(this);
+        currentInstance->discord()->greet(channelId, messageId, randomWaveSticker(), [self, messageId](const Core::Result<void> &result) {
+            if (result.success() || !self)
+                return;
+            self->chatModel->setGreeted(messageId, false);
+            QMessageBox::warning(self, tr("Couldn't wave"), result.error);
+        });
+    });
     connect(chatView, &ChatView::reactionToggleRequested, this,
             [this](Snowflake channelId, Snowflake messageId, const Discord::Emoji &emoji, bool currentlyReacted, bool isBurst, Discord::Client::ReactionLocation location) {
                 if (!currentInstance)
@@ -3189,6 +3226,7 @@ void MainWindow::onChannelPermissionsChanged(Core::Snowflake channelId)
     chatView->setCanPinMessages(canPin);
     chatView->setCanManageMessages(canManage);
     chatView->setCanAddReactions(canAddReactionsIn(currentInstance, channelId, chatModel->getActiveGuildId()));
+    chatModel->setCanGreet(canGreetIn(currentInstance, channelId, chatModel->getActiveGuildId()));
 
     if (voiceLocked) {
         messageInput->setPlaceholder("You do not have permission to connect to this channel");
