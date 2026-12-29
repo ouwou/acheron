@@ -102,6 +102,7 @@ set(PROJECT_SOURCES
     src/UI/ChannelList/ChannelTreeView.cpp
     src/UI/ChannelList/ServerRailModel.cpp
     src/UI/ChannelList/ServerRailDelegate.cpp
+    src/UI/ChannelList/ServerHeader.cpp
     src/UI/ChannelList/ServerRailView.cpp
     src/UI/ChannelList/MentionJumpIndicator.cpp
     src/UI/TabBar/TabBar.cpp

@@ -75,6 +75,26 @@ void ServerRailView::mousePressEvent(QMouseEvent *event)
     event->accept();
 }
 
+void ServerRailView::addServerActions(QMenu *menu, Core::Snowflake accountId, Core::Snowflake guildId, Core::Snowflake ownerId)
+{
+    GuildSettingsAccess::addMenu(menu, guildSettingsProvider, accountId, guildId, [this, accountId, guildId](GuildSettingsSection section) {
+        emit guildSettingsRequested(accountId, guildId, section);
+    });
+
+    menu->addSeparator();
+    QAction *leaveAction = menu->addAction(tr("Leave"));
+    leaveAction->setEnabled(ownerId != accountId);
+    connect(leaveAction, &QAction::triggered, this, [this, accountId, guildId]() {
+        emit leaveGuildRequested(accountId, guildId);
+    });
+
+    menu->addSeparator();
+    QAction *copyIdAction = menu->addAction(tr("Copy Server ID"));
+    connect(copyIdAction, &QAction::triggered, this, [guildId]() {
+        QGuiApplication::clipboard()->setText(QString::number(quint64(guildId)));
+    });
+}
+
 void ServerRailView::contextMenuEvent(QContextMenuEvent *event)
 {
     QModelIndex idx = indexAt(event->pos());
@@ -98,26 +118,8 @@ void ServerRailView::contextMenuEvent(QContextMenuEvent *event)
         emit markAsReadRequested(accountId, id, isFolder);
     });
 
-    if (!isFolder) {
-        Core::Snowflake ownerId(idx.data(ServerRailModel::OwnerIdRole).toULongLong());
-
-        GuildSettingsAccess::addMenu(&menu, guildSettingsProvider, accountId, id, [this, accountId, id](GuildSettingsSection section) {
-            emit guildSettingsRequested(accountId, id, section);
-        });
-
-        menu.addSeparator();
-        QAction *leaveAction = menu.addAction(tr("Leave"));
-        leaveAction->setEnabled(ownerId != accountId);
-        connect(leaveAction, &QAction::triggered, this, [this, accountId, id]() {
-            emit leaveGuildRequested(accountId, id);
-        });
-
-        menu.addSeparator();
-        QAction *copyIdAction = menu.addAction(tr("Copy Server ID"));
-        connect(copyIdAction, &QAction::triggered, this, [id]() {
-            QGuiApplication::clipboard()->setText(QString::number(quint64(id)));
-        });
-    }
+    if (!isFolder)
+        addServerActions(&menu, accountId, id, Core::Snowflake(idx.data(ServerRailModel::OwnerIdRole).toULongLong()));
 
     menu.exec(event->globalPos());
 }
