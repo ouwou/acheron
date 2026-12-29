@@ -151,7 +151,7 @@ void RequestsPage::rebuild()
         }
     }
 
-    if (rows->isEmpty()) {
+    if (rows->count() == 0) { // isEmpty() leaves out what isn't shown yet
         auto *empty = new QLabel(tr("No pending requests."));
         empty->setAlignment(Qt::AlignCenter);
         empty->setEnabled(false);
@@ -167,7 +167,7 @@ void RequestsPage::addSection(const QString &title)
     font.setBold(true);
     font.setPointSizeF(font.pointSizeF() * 0.85);
     label->setFont(font);
-    label->setContentsMargins(0, rows->isEmpty() ? 0 : 10, 0, 2);
+    label->setContentsMargins(0, rows->count() == 0 ? 0 : 10, 0, 2);
     rows->addWidget(label);
 }
 
