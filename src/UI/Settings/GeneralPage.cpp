@@ -59,6 +59,14 @@ GeneralPage::GeneralPage(QWidget *parent)
         emit closeToTrayChanged();
     });
 
+    // takes effect from the next launch: the check is made when Acheron starts
+    auto *multipleInstancesCheckbox = new QCheckBox(tr("Allow more than one Acheron to run at a time"), this);
+    multipleInstancesCheckbox->setToolTip(tr("Opening Acheron again starts another copy instead of showing this one"));
+    multipleInstancesCheckbox->setChecked(QSettings().value("general/allow_multiple_instances", false).toBool());
+    layout->addWidget(multipleInstancesCheckbox);
+    connect(multipleInstancesCheckbox, &QCheckBox::toggled, this,
+            [](bool checked) { QSettings().setValue("general/allow_multiple_instances", checked); });
+
     animateEmojiCheckbox = new QCheckBox(tr("Animate emoji"), this);
     animateEmojiCheckbox->setChecked(QSettings().value("chat/animate_emoji", true).toBool());
     layout->addWidget(animateEmojiCheckbox);

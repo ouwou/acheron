@@ -289,6 +289,7 @@ private slots:
     void openAccountsWindow();
     void openSettingsWindow();
     void applyCloseToTray();
+    void updateTrayToolTip();
     void quitFromTray();
 
 private:

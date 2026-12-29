@@ -45,12 +45,18 @@ SingleInstance::SingleInstance(QObject *parent)
     lock.setStaleLockTime(0);
 }
 
+bool SingleInstance::claim()
+{
+    if (!lock.tryLock(LockWaitMs))
+        return false;
+    listen();
+    return true;
+}
+
 bool SingleInstance::claimOrShowRunning()
 {
-    if (lock.tryLock(LockWaitMs)) {
-        listen();
+    if (claim())
         return true;
-    }
     askRunningToShow();
     return false;
 }

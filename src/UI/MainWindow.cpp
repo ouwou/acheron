@@ -3111,6 +3111,22 @@ void MainWindow::openSettingsWindow()
     settingsWindow->activateWindow();
 }
 
+// the window title and the accounts signed in here, to tell copies of Acheron apart (#205)
+void MainWindow::updateTrayToolTip()
+{
+    if (!trayIcon)
+        return;
+    QStringList names;
+    for (const Core::ClientInstance *client : session->getClients()) {
+        const QString name = client->accountInfo().username;
+        if (!name.isEmpty())
+            names.append(name);
+    }
+    names.sort(Qt::CaseInsensitive);
+    trayIcon->setToolTip(names.isEmpty() ? windowTitle()
+                                         : QStringLiteral("%1 (%2)").arg(windowTitle(), names.join(QStringLiteral(", "))));
+}
+
 void MainWindow::applyCloseToTray()
 {
     const bool wanted = QSettings().value("general/close_to_tray", false).toBool();
@@ -3126,8 +3142,9 @@ void MainWindow::applyCloseToTray()
     }
 
     trayIcon = new TrayIcon(this);
-    trayIcon->setToolTip(windowTitle());
-    connect(this, &QWidget::windowTitleChanged, trayIcon, &TrayIcon::setToolTip);
+    updateTrayToolTip();
+    connect(this, &QWidget::windowTitleChanged, trayIcon, [this]() { updateTrayToolTip(); });
+    connect(session, &Session::connectionStateChanged, trayIcon, [this]() { updateTrayToolTip(); });
     connect(trayIcon, &TrayIcon::showWindowRequested, this, &MainWindow::bringToFront);
     connect(trayIcon, &TrayIcon::quitRequested, this, &MainWindow::quitFromTray);
 }

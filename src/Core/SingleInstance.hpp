@@ -15,6 +15,8 @@ class SingleInstance : public QObject
 public:
     explicit SingleInstance(QObject *parent = nullptr);
 
+    // whether this is the first one
+    [[nodiscard]] bool claim();
     [[nodiscard]] bool claimOrShowRunning();
 
 signals:
