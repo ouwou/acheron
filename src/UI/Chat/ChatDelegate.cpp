@@ -407,6 +407,60 @@ static void paintMediaTarget(QPainter *painter,
     painter->restore();
 }
 
+static void drawComponent(QPainter *painter, const QStyleOptionViewItem &option, const ComponentData &data, const QRect &rect)
+{
+    using Style = Discord::MessageComponent::Style;
+    const Discord::MessageComponent &component = data.component;
+
+    QColor background = option.palette.button().color();
+    QColor foreground = option.palette.buttonText().color();
+    if (component.isMenu()) {
+        background = option.palette.alternateBase().color();
+        foreground = option.palette.text().color();
+    } else if (component.style == Style::Primary || component.style == Style::Success || component.style == Style::Danger) {
+        background = component.style == Style::Primary ? QColor(0x58, 0x65, 0xf2) : component.style == Style::Success ? QColor(0x24, 0x80, 0x46) : QColor(0xda, 0x37, 0x3c);
+        foreground = Qt::white;
+    }
+
+    painter->save();
+    painter->setOpacity(data.usable ? 1.0 : 0.5);
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(foreground == QColor(Qt::white) && !component.isMenu() && background != option.palette.button().color() ? QPen(Qt::NoPen) : QPen(option.palette.mid().color()));
+    painter->setBrush(background);
+    painter->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+
+    QRect inner = rect.adjusted(ChatLayout::componentPadding(), 0, -ChatLayout::componentPadding(), 0);
+    painter->setPen(foreground);
+    if (component.emoji.hasValue()) {
+        const int size = ChatLayout::componentEmojiSize();
+        const QRect emojiRect(inner.left(), rect.top() + (rect.height() - size) / 2, size, size);
+        if (!component.emoji->isUnicode()) {
+            if (!data.emojiPixmap.isNull())
+                painter->drawPixmap(emojiRect, data.emojiPixmap);
+        } else {
+            QFont emojiFont = option.font;
+            emojiFont.setPixelSize(size - 3);
+            painter->setFont(emojiFont);
+            painter->drawText(emojiRect, Qt::AlignCenter | Qt::TextDontClip, component.emoji->name.get());
+        }
+        inner.setLeft(emojiRect.right() + 1 + ChatLayout::componentSpacing());
+    }
+
+    if (component.isMenu()) {
+        const QPointF tip(inner.right() - 5, rect.center().y() + 3);
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(foreground, 1.5));
+        const QPointF arrow[] = { { tip.x() - 5, tip.y() - 5 }, tip, { tip.x() + 5, tip.y() - 5 } };
+        painter->drawPolyline(arrow, 3);
+        painter->setPen(foreground);
+        inner.setRight(inner.right() - 20);
+    }
+
+    painter->setFont(option.font);
+    painter->drawText(inner, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(option.font).elidedText(data.text(), Qt::ElideRight, inner.width()));
+    painter->restore();
+}
+
 void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                          const QModelIndex &index) const
 {
@@ -1000,6 +1054,9 @@ void ChatDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option,
                           Qt::AlignLeft | Qt::AlignVCenter,
                           originFm.elidedText(ctx.forwardOrigin.text, Qt::ElideRight, textRect.width()));
     }
+
+    for (const ChatLayout::ComponentLayout &componentLayout : layout.componentLayouts)
+        drawComponent(painter, option, ctx.components[componentLayout.componentIndex], componentLayout.rect);
 
     QList<ReactionData> reactions = ctx.reactions;
 

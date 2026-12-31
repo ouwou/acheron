@@ -45,6 +45,7 @@ public:
     void hardStop();
 
     [[nodiscard]] bool isRunning() const { return running; }
+    [[nodiscard]] QString currentSessionId();
 
     void subscribeToGuild(Core::Snowflake guildId, Core::Snowflake channelId, const QList<QPair<int, int>> &ranges);
     void setMemberUpdatesSubscription(Core::Snowflake guildId, bool subscribed);
@@ -118,6 +119,7 @@ signals:
     void gatewayMessageReactionRemove(const MessageReactionRemove &data);
     void gatewayMessageReactionRemoveAll(const MessageReactionRemoveAll &data);
     void gatewayMessageReactionRemoveEmoji(const MessageReactionRemoveEmoji &data);
+    void gatewayInteractionAnswer(const InteractionAnswer &data);
     void gatewayUserGuildSettingsUpdate(const UserGuildSettings &data);
     void gatewayNotificationSettingsUpdate(const NotificationSettings &data);
     void gatewayGuildMemberListUpdate(const GuildMemberListUpdate &data);
@@ -184,6 +186,7 @@ private:
     void handleMessageReactionRemove(const Inbound &data);
     void handleMessageReactionRemoveAll(const Inbound &data);
     void handleMessageReactionRemoveEmoji(const Inbound &data);
+    void handleInteractionAnswer(const Inbound &data, InteractionAnswer::Kind kind);
     void handleUserGuildSettingsUpdate(const Inbound &data);
     void handleNotificationSettingsUpdate(const Inbound &data);
     void handleGuildMemberListUpdate(const Inbound &data);

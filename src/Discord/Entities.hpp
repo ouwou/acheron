@@ -1291,6 +1291,100 @@ struct MessageReference : Core::JsonUtils::JsonObject
     }
 };
 
+struct SelectOption
+{
+    QString label;
+    QString value;
+    QString description;
+    bool chosen = false;
+};
+
+// a button or a menu on a bot's message
+struct MessageComponent : Core::JsonUtils::JsonObject
+{
+    enum class Type {
+        ActionRow = 1,
+        Button = 2,
+        StringSelect = 3,
+        UserSelect = 5,
+        ChannelSelect = 8,
+        Section = 9,
+        Container = 17,
+    };
+
+    enum class Style {
+        Primary = 1,
+        Secondary = 2,
+        Success = 3,
+        Danger = 4,
+        Link = 5,
+        Premium = 6,
+    };
+
+    Type type = Type::Button;
+    Style style = Style::Secondary;
+    QString customId;
+    QString label; // or the placeholder of a menu
+    QString url;
+    bool disabled = false;
+    Field<Emoji, true> emoji;
+    QList<SelectOption> options;
+    int minValues = 1;
+    int maxValues = 1;
+
+    [[nodiscard]] bool isMenu() const { return type != Type::Button; }
+
+    static MessageComponent fromJson(const QJsonObject &obj)
+    {
+        MessageComponent component;
+        component.type = static_cast<Type>(obj.value("type").toInt());
+        component.style = static_cast<Style>(obj.value("style").toInt(static_cast<int>(Style::Secondary)));
+        component.customId = obj.value("custom_id").toString();
+        component.label = obj.value(component.isMenu() ? "placeholder" : "label").toString();
+        component.url = obj.value("url").toString();
+        component.disabled = obj.value("disabled").toBool();
+        get(obj, "emoji", component.emoji);
+        for (const QJsonValue &value : obj.value("options").toArray()) {
+            const QJsonObject option = value.toObject();
+            component.options.append({ option.value("label").toString(), option.value("value").toString(), option.value("description").toString(), option.value("default").toBool() });
+        }
+        component.minValues = obj.value("min_values").toInt(1);
+        component.maxValues = obj.value("max_values").toInt(1);
+        return component;
+    }
+
+    // the rows of buttons and menus, also of those inside of something else
+    static QList<QList<MessageComponent>> rowsFromJson(const QJsonArray &components)
+    {
+        const auto isShown = [](const QJsonObject &obj) {
+            const auto type = static_cast<Type>(obj.value("type").toInt());
+            if (type == Type::Button)
+                return static_cast<Style>(obj.value("style").toInt()) != Style::Premium;
+            return type == Type::StringSelect || (type >= Type::UserSelect && type <= Type::ChannelSelect);
+        };
+
+        QList<QList<MessageComponent>> rows;
+        for (const QJsonValue &value : components) {
+            const QJsonObject obj = value.toObject();
+            const auto type = static_cast<Type>(obj.value("type").toInt());
+            QList<MessageComponent> row;
+            if (type == Type::Container) {
+                rows += rowsFromJson(obj.value("components").toArray());
+            } else if (type == Type::ActionRow) {
+                for (const QJsonValue &child : obj.value("components").toArray()) {
+                    if (isShown(child.toObject()))
+                        row.append(fromJson(child.toObject()));
+                }
+            } else if (type == Type::Section && isShown(obj.value("accessory").toObject())) {
+                row.append(fromJson(obj.value("accessory").toObject()));
+            }
+            if (!row.isEmpty())
+                rows.append(row);
+        }
+        return rows;
+    }
+};
+
 struct Message : Core::JsonUtils::JsonObject
 {
     Field<Core::Snowflake> id;
@@ -1312,6 +1406,8 @@ struct Message : Core::JsonUtils::JsonObject
     Field<QList<StickerItem>, true> stickerItems;
     Field<bool, true> pinned;
     Field<Core::Snowflake, true> webhookId;
+    Field<Core::Snowflake, true> applicationId;
+    QList<QList<MessageComponent>> componentRows;
 
     Field<MessageReference, true> messageReference;
 
@@ -1336,6 +1432,7 @@ struct Message : Core::JsonUtils::JsonObject
     QString embedsJson;
     QString reactionsJson;
     QString stickersJson;
+    QString componentsJson;
     QString snapshotJson;
 
     // sent
@@ -1433,6 +1530,12 @@ struct Message : Core::JsonUtils::JsonObject
         message.embedsJson = compactArrayJson(obj, "embeds");
         message.reactionsJson = compactArrayJson(obj, "reactions");
         message.stickersJson = compactArrayJson(obj, "sticker_items");
+        get(obj, "application_id", message.applicationId);
+        const QJsonArray components = obj.value("components").toArray();
+        if (!components.isEmpty()) {
+            message.componentRows = MessageComponent::rowsFromJson(components);
+            message.componentsJson = compactArrayJson(obj, "components");
+        }
 
         return message;
     }
@@ -1484,6 +1587,11 @@ struct Message : Core::JsonUtils::JsonObject
         if (present.contains(QStringLiteral("sticker_items"))) {
             stickerItems = update.stickerItems;
             stickersJson = update.stickersJson;
+        }
+
+        if (present.contains(QStringLiteral("components"))) {
+            componentRows = update.componentRows;
+            componentsJson = update.componentsJson;
         }
     }
 };

@@ -1,5 +1,6 @@
 #include "ChatModel.hpp"
 
+#include <QCoreApplication>
 #include <QImageReader>
 
 #include <algorithm>
@@ -16,6 +17,21 @@
 #include "Discord/Enums.hpp"
 
 namespace Acheron {
+QString ComponentData::text() const
+{
+    if (!component.isMenu())
+        return component.style == Discord::MessageComponent::Style::Link ? (component.label + QStringLiteral(" \u2197")).trimmed() : component.label;
+
+    QStringList chosen;
+    for (const Discord::SelectOption &option : component.options) {
+        if (option.chosen)
+            chosen.append(option.label);
+    }
+    if (!chosen.isEmpty())
+        return chosen.join(", ");
+    return component.label.isEmpty() ? QCoreApplication::translate("ChatModel", "Make a selection") : component.label;
+}
+
 namespace UI {
 
 static QUrl reactionEmojiUrl(const Discord::Emoji &emoji)
@@ -118,6 +134,18 @@ QString ChatModel::embedTextHtml(const Discord::Embed &embed, const QString &tex
     return markdownRenderer(text, surface, Core::Markdown::HtmlLayout::Blocks);
 }
 
+void ChatModel::setInteractionWaiting(std::function<bool(Snowflake)> isWaiting)
+{
+    interactionWaiting = std::move(isWaiting);
+}
+
+void ChatModel::refreshComponents(Snowflake messageId)
+{
+    const int row = rowForMessage(messageId);
+    if (row >= 0)
+        emit dataChanged(index(row, 0), index(row, 0), { ComponentsRole });
+}
+
 ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
     : QAbstractListModel(parent), imageManager(imageManager)
 {
@@ -173,6 +201,11 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
                                 }
                             }
                         }
+                        for (const auto &row : msg.componentRows) {
+                            reactionFound = reactionFound || std::any_of(row.cbegin(), row.cend(), [&url](const Discord::MessageComponent &component) {
+                                                return component.emoji.hasValue() && reactionEmojiUrl(*component.emoji) == url;
+                                            });
+                        }
 
                         if (found) {
                             QModelIndex idx = index(row, 0);
@@ -180,7 +213,7 @@ ChatModel::ChatModel(Core::ImageManager *imageManager, QObject *parent)
                         } else if (reactionFound) {
                             sizeCache.remove(msg.id);
                             QModelIndex idx = index(row, 0);
-                            emit dataChanged(idx, idx, { ReactionsRole, CachedSizeRole });
+                            emit dataChanged(idx, idx, { ReactionsRole, ComponentsRole, CachedSizeRole });
                         }
                     }
                     return;
@@ -921,6 +954,28 @@ QVariant ChatModel::data(const QModelIndex &index, int role) const
             }
         }
 
+        return QVariant::fromValue(result);
+    }
+    case ComponentsRole: {
+        if (msg.componentRows.isEmpty())
+            return QVariant();
+
+        const bool waiting = interactionWaiting && interactionWaiting(msg.id);
+        QList<ComponentData> result;
+        for (int row = 0; row < msg.componentRows.size(); row++) {
+            for (const auto &component : msg.componentRows[row]) {
+                using Component = Discord::MessageComponent;
+                const bool isLink = !component.isMenu() && component.style == Component::Style::Link;
+                const bool isKnown = component.type == Component::Type::Button || component.type == Component::Type::StringSelect;
+                ComponentData data;
+                data.component = component;
+                data.row = row;
+                data.usable = !component.disabled && isKnown && (isLink || !waiting);
+                if (component.emoji.hasValue() && !component.emoji->isUnicode())
+                    data.emojiPixmap = imageManager->get(reactionEmojiUrl(*component.emoji), QSize(16, 16), currentAccountId);
+                result.append(data);
+            }
+        }
         return QVariant::fromValue(result);
     }
     case IsSystemMessageRole:

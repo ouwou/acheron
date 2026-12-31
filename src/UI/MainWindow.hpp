@@ -193,6 +193,7 @@ private:
     void onPinsReadStateChanged(Core::Snowflake channelId);
     void ackPinsIfUnread();
     void showPinFailure(Core::Snowflake channelId, int errorCode, const QString &errorMessage);
+    void showInteractionProblem(const QString &text);
     void showThreadReopenFailure(Core::Snowflake threadId, Discord::Client::ThreadReopenResult result);
     void offerUnpinRetry(Core::Snowflake channelId, Core::Snowflake messageId);
 

@@ -608,6 +608,7 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
         disconnect(currentInstance, &Core::ClientInstance::membersUpdated, this, nullptr);
         disconnect(currentInstance, &Core::ClientInstance::pinsReadStateChanged, this, nullptr);
         disconnect(currentInstance->relationships(), nullptr, this, nullptr);
+        disconnect(currentInstance->interactions(), nullptr, this, nullptr);
         disconnect(memberListView, nullptr, currentInstance->memberList(), nullptr);
         disconnect(currentInstance->forums(), nullptr, this, nullptr);
     }
@@ -624,6 +625,14 @@ void MainWindow::switchActiveInstance(Core::ClientInstance *newInstance)
 
     if (auto *video = chatView->videoController())
         video->setProxy(currentInstance->discord()->getProxy());
+
+    connect(currentInstance->interactions(), &Core::Interactions::waitingChanged, this, [this](Snowflake messageId) { chatModel->refreshComponents(messageId); });
+    connect(currentInstance->interactions(), &Core::Interactions::failed, this, [this](const QString &error) {
+        showInteractionProblem(error.isEmpty() ? tr("The app didn't respond. Try again in a moment.") : error);
+    });
+    connect(currentInstance->interactions(), &Core::Interactions::formRequested, this, [this]() {
+        showInteractionProblem(tr("The app wants you to fill in a form, which Acheron can't show yet. Use the official client for this one."));
+    });
 
     chatModel->setAccount(currentInstance->accountId());
     messageInput->emojiAutocomplete()->cancel();
@@ -1864,6 +1873,13 @@ void MainWindow::setupUi()
                 else
                     currentInstance->messages()->addReaction(channelId, messageId, emoji, isBurst, location);
             });
+
+    chatModel->setInteractionWaiting([this](Snowflake messageId) { return currentInstance && currentInstance->interactions()->isWaiting(messageId); });
+    connect(chatView, &ChatView::componentUsed, this, [this](Snowflake messageId, const Discord::MessageComponent &component, const QStringList &values) {
+        const int row = chatModel->rowForMessage(messageId);
+        if (currentInstance && row >= 0)
+            currentInstance->interactions()->use(chatModel->messagesOldestFirst()[row], chatModel->getActiveGuildId(), component, values);
+    });
 
     connect(chatView, &ChatView::reactorsRequested, this, &MainWindow::openReactors);
     chatView->setReactionTooltip([this](const Core::ReactionRef &reaction, int reactionCount) {
@@ -3648,6 +3664,14 @@ void MainWindow::showPinFailure(Core::Snowflake channelId, int errorCode, const 
     }
 
     auto *box = new QMessageBox(QMessageBox::Warning, title, text, QMessageBox::Ok, this);
+    box->setTextFormat(Qt::PlainText);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->open();
+}
+
+void MainWindow::showInteractionProblem(const QString &text)
+{
+    auto *box = new QMessageBox(QMessageBox::Warning, tr("This Interaction Failed"), text, QMessageBox::Ok, this);
     box->setTextFormat(Qt::PlainText);
     box->setAttribute(Qt::WA_DeleteOnClose);
     box->open();

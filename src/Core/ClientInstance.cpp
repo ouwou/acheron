@@ -93,6 +93,7 @@ ClientInstance::ClientInstance(const AccountInfo &info,
     presenceManager = new PresenceManager(this);
     emojiManager = new EmojiManager(client, this, this);
     favoriteGifManager = new FavoriteGifs(client, this);
+    interactionManager = new Interactions(client, this);
     ownStatusManager = new OwnStatus(
             { [this](const Discord::UpdatePresence &presence) { client->sendPresenceUpdate(presence); },
               [this](const QByteArray &patch, Discord::SettingsPatchCallback done) { client->patchSettings(patch, std::move(done)); },
@@ -1680,6 +1681,11 @@ MemberListManager *ClientInstance::memberList() const
 EmojiManager *ClientInstance::emojis() const
 {
     return emojiManager;
+}
+
+Interactions *ClientInstance::interactions() const
+{
+    return interactionManager;
 }
 
 FavoriteGifs *ClientInstance::favoriteGifs() const
