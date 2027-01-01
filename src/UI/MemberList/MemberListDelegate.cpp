@@ -17,6 +17,9 @@ constexpr static int AvatarTextSpacing = 8;
 constexpr static int StatusDotSize = 7;
 constexpr static int ActivityIconSize = 12;
 constexpr static int ActivityIconSpacing = 4;
+constexpr static int CrownSize = 13;
+constexpr static int CrownSpacing = 4;
+constexpr static QColor CrownColor = QColor(0xf0, 0xb1, 0x32);
 
 namespace {
 
@@ -166,9 +169,19 @@ void MemberListDelegate::paintMember(QPainter *painter, const QStyleOptionViewIt
     painter->setPen(nameColor);
 
     QFontMetrics fm(font);
-    QString elidedName = fm.elidedText(displayName, Qt::ElideRight, textWidth);
+    const bool isOwner = index.data(MemberListModel::IsOwnerRole).toBool();
+    QString elidedName = fm.elidedText(displayName, Qt::ElideRight, isOwner ? textWidth - CrownSpacing - CrownSize : textWidth);
+
+    const auto paintCrown = [&](int top, int height) {
+        if (!isOwner)
+            return;
+        const qreal dpr = painter->device() ? painter->device()->devicePixelRatioF() : 1.0;
+        painter->drawPixmap(QPoint(x + fm.horizontalAdvance(elidedName) + CrownSpacing, top + (height - CrownSize) / 2),
+                            Core::Theme::Icons::pixmap(Core::Theme::Icons::Name::Crown, CrownSize, CrownColor, dpr));
+    };
 
     if (activity.text.isEmpty()) {
+        paintCrown(option.rect.top(), option.rect.height());
         painter->drawText(QRect(x, option.rect.top(), textWidth, option.rect.height()),
                           Qt::AlignLeft | Qt::AlignVCenter, elidedName);
         return;
@@ -177,6 +190,7 @@ void MemberListDelegate::paintMember(QPainter *painter, const QStyleOptionViewIt
     const int lineHeight = fm.height();
     const int blockHeight = lineHeight * 2;
     const int blockTop = option.rect.top() + (option.rect.height() - blockHeight) / 2;
+    paintCrown(blockTop, lineHeight);
 
     painter->drawText(QRect(x, blockTop, textWidth, lineHeight),
                       Qt::AlignLeft | Qt::AlignVCenter, elidedName);

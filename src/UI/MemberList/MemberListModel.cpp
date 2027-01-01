@@ -78,6 +78,10 @@ QVariant MemberListModel::data(const QModelIndex &index, int role) const
                                                          AvatarRequestSize.width()),
                            AvatarRequestSize, index);
     }
+    case IsOwnerRole:
+        return isOwner(*item);
+    case Qt::ToolTipRole:
+        return isOwner(*item) ? QVariant(tr("Server Owner")) : QVariant();
     case RoleColorRole:
         return item->type == Core::MemberListItem::Type::Member
                        ? QVariant::fromValue(item->roleColor)
@@ -181,6 +185,33 @@ void MemberListModel::setPresenceManager(Core::PresenceManager *presences)
 void MemberListModel::setAccount(Core::Snowflake id)
 {
     accountId = id;
+    ownerGuildId = {};
+}
+
+void MemberListModel::setOwnerLookup(std::function<Core::Snowflake(Core::Snowflake)> lookup)
+{
+    ownerLookup = std::move(lookup);
+}
+
+void MemberListModel::refreshOwner(Core::Snowflake guildId)
+{
+    if (!ownerGuildId.isValid() || ownerGuildId != guildId)
+        return;
+    ownerGuildId = {};
+    if (rowCount() > 0)
+        emit dataChanged(index(0), index(rowCount() - 1), { IsOwnerRole, Qt::ToolTipRole });
+}
+
+bool MemberListModel::isOwner(const Core::MemberListItem &item) const
+{
+    const Core::Snowflake guildId = manager->currentGuildId();
+    if (item.type != Core::MemberListItem::Type::Member || !guildId.isValid() || !ownerLookup)
+        return false;
+    if (ownerGuildId != guildId) {
+        ownerId = ownerLookup(guildId);
+        ownerGuildId = guildId;
+    }
+    return ownerId.isValid() && item.userId == ownerId;
 }
 
 void MemberListModel::notifyRows(const QList<int> &rows)
