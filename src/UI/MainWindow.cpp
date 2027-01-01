@@ -271,6 +271,10 @@ MainWindow::MainWindow(Session *session, QWidget *parent) : QMainWindow(parent),
 
     typingTracker = new TypingTracker(this);
     memberListModel = new MemberListModel(session->getImageManager(), this);
+    memberListModel->setOwnerLookup([this](Snowflake guildId) {
+        const auto guild = currentInstance ? currentInstance->getGuild(guildId) : std::nullopt;
+        return guild ? guild->ownerId.get() : Snowflake();
+    });
 
     channelListMode = (QSettings().value("ui/channelListMode").toString() == "classic")
                               ? ChannelListMode::Classic
@@ -994,6 +998,8 @@ void MainWindow::setupPermanentConnections(Core::ClientInstance *instance)
 
     connect(instance, &Core::ClientInstance::guildUpdated, this, [this, instance](const Discord::Guild &guild) {
         channelTreeModel->updateGuild(guild, instance->accountId());
+        if (instance == currentInstance)
+            memberListModel->refreshOwner(guild.id.get());
         if (railHasSelection && !railSelectedIsHome && railSelectedAccountId == instance->accountId() && railSelectedGuildId == guild.id.get())
             guildHeaderLabel->setText(guild.name);
     });

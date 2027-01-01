@@ -4,6 +4,8 @@
 #include <QPixmap>
 #include <QPointer>
 
+#include <functional>
+
 #include "Core/MemberListManager.hpp"
 #include "Core/ImageManager.hpp"
 #include "Core/Presence/PresenceManager.hpp"
@@ -37,6 +39,7 @@ public:
         PresenceBadgeRole,
         HasActivityRole,
         ActivityRole,
+        IsOwnerRole,
     };
 
     explicit MemberListModel(Core::ImageManager *imageManager, QObject *parent = nullptr);
@@ -44,11 +47,14 @@ public:
     void setManager(Core::MemberListManager *manager);
     void setPresenceManager(Core::PresenceManager *presences);
     void setAccount(Core::Snowflake accountId);
+    void setOwnerLookup(std::function<Core::Snowflake(Core::Snowflake guildId)> lookup);
+    void refreshOwner(Core::Snowflake guildId);
 
     [[nodiscard]] int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     [[nodiscard]] QVariant data(const QModelIndex &index, int role) const override;
 
 private:
+    [[nodiscard]] bool isOwner(const Core::MemberListItem &item) const;
     QVariant presenceData(const Core::MemberListItem &item, int role, const QModelIndex &index) const;
     QString activityText(const Core::MemberListItem &item, Core::Snowflake guildId) const;
     MemberActivity activityLine(const Core::MemberListItem &item, Core::Snowflake guildId, const QModelIndex &index) const;
@@ -69,6 +75,10 @@ private:
     QPointer<Core::PresenceManager> presenceManager;
     Core::ImageManager *imageManager;
     Core::Snowflake accountId;
+
+    std::function<Core::Snowflake(Core::Snowflake)> ownerLookup;
+    mutable Core::Snowflake ownerGuildId; // that the owner below is of
+    mutable Core::Snowflake ownerId;
 
     mutable AvatarRequestTracker<QPersistentModelIndex> avatarTracker;
 };
