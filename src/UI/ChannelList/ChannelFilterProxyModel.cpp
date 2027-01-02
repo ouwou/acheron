@@ -89,6 +89,10 @@ bool ChannelFilterProxyModel::lessThan(const QModelIndex &left, const QModelInde
         return leftPos < rightPos;
     }
 
+    // above every DM, also those that were added after it
+    if (leftType == ChannelNode::Type::Requests || rightType == ChannelNode::Type::Requests)
+        return leftType == ChannelNode::Type::Requests && rightType != ChannelNode::Type::Requests;
+
     if (leftType == ChannelNode::Type::DMChannel && rightType == ChannelNode::Type::DMChannel) {
         quint64 leftMsgId = left.data(ChannelTreeModel::LastMessageIdRole).toULongLong();
         quint64 rightMsgId = right.data(ChannelTreeModel::LastMessageIdRole).toULongLong();
