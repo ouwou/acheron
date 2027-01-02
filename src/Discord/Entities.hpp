@@ -505,6 +505,16 @@ struct PermissionOverwrite : Core::JsonUtils::JsonObject
         }
         return overwrite;
     }
+
+    Core::OrderedJson toJson() const
+    {
+        Core::OrderedJson obj;
+        insert(obj, "id", id);
+        obj.insert("type", static_cast<int>(type.get()));
+        obj.insert("allow", QString::number(static_cast<quint64>(allow.get())));
+        obj.insert("deny", QString::number(static_cast<quint64>(deny.get())));
+        return obj;
+    }
 };
 
 struct ThreadMetadata : Core::JsonUtils::JsonObject

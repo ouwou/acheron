@@ -38,6 +38,9 @@ class GuildRolesPage : public GuildSettingsPage
 public:
     GuildRolesPage(Core::ClientInstance *instance, Core::ImageManager *images, Core::Snowflake guildId, QWidget *parent = nullptr);
 
+    [[nodiscard]] static QString permissionTitle(Discord::Permission permission);
+    [[nodiscard]] static QString permissionSection(Discord::Permission permission);
+
     [[nodiscard]] bool hasUnsavedChanges() const override;
     void warnUnsavedChanges() override;
 

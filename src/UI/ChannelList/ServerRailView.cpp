@@ -47,6 +47,11 @@ void ServerRailView::setGuildSettingsProvider(GuildSettingsAccess::SectionsProvi
     guildSettingsProvider = std::move(provider);
 }
 
+void ServerRailView::setManagementActions(ChannelManagement::ServerActions actions)
+{
+    addManagementActions = std::move(actions);
+}
+
 void ServerRailView::mousePressEvent(QMouseEvent *event)
 {
     if (event->button() != Qt::LeftButton)
@@ -104,6 +109,8 @@ void ServerRailView::contextMenuEvent(QContextMenuEvent *event)
         GuildSettingsAccess::addMenu(&menu, guildSettingsProvider, accountId, id, [this, accountId, id](GuildSettingsSection section) {
             emit guildSettingsRequested(accountId, id, section);
         });
+        if (addManagementActions)
+            addManagementActions(&menu, accountId, id);
 
         menu.addSeparator();
         QAction *leaveAction = menu.addAction(tr("Leave"));

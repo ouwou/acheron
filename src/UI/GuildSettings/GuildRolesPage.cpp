@@ -651,7 +651,25 @@ private:
     QSet<Core::Snowflake> chosen;
 };
 
+const PermissionInfo *infoOf(Permission permission)
+{
+    const auto it = std::find_if(std::begin(PermissionCatalog), std::end(PermissionCatalog), [&](const PermissionInfo &info) { return info.permission == permission; });
+    return it != std::end(PermissionCatalog) ? it : nullptr;
+}
+
 } // namespace
+
+QString GuildRolesPage::permissionTitle(Permission permission)
+{
+    const PermissionInfo *info = infoOf(permission);
+    return info ? tr(info->title) : QString();
+}
+
+QString GuildRolesPage::permissionSection(Permission permission)
+{
+    const PermissionInfo *info = infoOf(permission);
+    return info ? tr(info->section) : QString();
+}
 
 GuildRolesPage::GuildRolesPage(Core::ClientInstance *instance, Core::ImageManager *images, Core::Snowflake guildId,
                                QWidget *parent)

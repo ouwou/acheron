@@ -77,12 +77,29 @@ struct ChannelNode
                type == Type::Thread;
     }
 
+    // text, then voice, then the categories, each by position
+    [[nodiscard]] static int sortRank(Type type)
+    {
+        if (type == Type::Channel || type == Type::Forum)
+            return 0;
+        return type == Type::VoiceChannel ? 1 : 2;
+    }
+
     ChannelNode *addChild(std::unique_ptr<ChannelNode> node)
     {
         node->parent = this;
         children.push_back(std::move(node));
         return children.back().get();
     }
+};
+
+// where a channel or category goes. Without an anchor it's first or last of its kind there
+struct ChannelMove
+{
+    Core::Snowflake channelId;
+    Core::Snowflake parentId; // invalid outside of the categories
+    Core::Snowflake anchorId;
+    bool after = false;
 };
 
 } // namespace UI
