@@ -254,6 +254,13 @@ public:
     void modifyRole(Snowflake guildId, Snowflake roleId, const RoleEdit &edit, ActionCallback callback);
     void modifyRolePositions(Snowflake guildId, const QList<QPair<Snowflake, int>> &positions, ActionCallback callback);
     void deleteRole(Snowflake guildId, Snowflake roleId, ActionCallback callback);
+
+    // the gateway says what became of the channel
+    void createGuildChannel(Snowflake guildId, const ChannelEdit &edit, ActionCallback callback);
+    void modifyChannel(Snowflake channelId, const ChannelEdit &edit, ActionCallback callback);
+    void deleteChannel(Snowflake channelId, ActionCallback callback);
+    void moveChannels(Snowflake guildId, const QList<ChannelPosition> &positions, ActionCallback callback);
+
     void fetchRoleMemberCounts(Snowflake guildId, ResultCallback<QHash<Snowflake, int>> callback);
     void fetchRoleMemberIds(Snowflake guildId, Snowflake roleId, ResultCallback<QList<Snowflake>> callback);
     void addRoleMembers(Snowflake guildId, Snowflake roleId, const QList<Snowflake> &userIds, ResultCallback<QList<Snowflake>> callback);

@@ -79,6 +79,8 @@ set(PROJECT_SOURCES
     src/UI/Settings/StatusPage.cpp
     src/UI/Settings/AppearancePage.cpp
     src/UI/GuildSettings/AuditLogFormatter.cpp
+    src/UI/GuildSettings/ChannelManagement.cpp
+    src/UI/GuildSettings/ChannelPermissionsPopup.cpp
     src/UI/GuildSettings/GuildAuditLogPage.cpp
     src/UI/GuildSettings/GuildBansPage.cpp
     src/UI/GuildSettings/GuildBoostPerksPage.cpp

@@ -3,6 +3,7 @@
 #include <QListView>
 
 #include "Core/Snowflake.hpp"
+#include "UI/GuildSettings/ChannelManagement.hpp"
 #include "UI/GuildSettings/GuildSettingsSection.hpp"
 
 namespace Acheron {
@@ -18,6 +19,7 @@ public:
 
     void setModel(QAbstractItemModel *model) override;
     void setGuildSettingsProvider(GuildSettingsAccess::SectionsProvider provider);
+    void setManagementActions(ChannelManagement::ServerActions actions);
 
 signals:
     void accountHomeClicked(Core::Snowflake accountId);
@@ -34,6 +36,7 @@ protected:
 
 private:
     GuildSettingsAccess::SectionsProvider guildSettingsProvider;
+    ChannelManagement::ServerActions addManagementActions;
     MentionJumpIndicator *mentionJump = nullptr;
 };
 

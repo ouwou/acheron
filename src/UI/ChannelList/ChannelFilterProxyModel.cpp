@@ -71,16 +71,8 @@ bool ChannelFilterProxyModel::lessThan(const QModelIndex &left, const QModelInde
     };
 
     if (isGuildType(leftType) && isGuildType(rightType)) {
-        auto rank = [](ChannelNode::Type t) -> int {
-            if (t == ChannelNode::Type::Channel || t == ChannelNode::Type::Forum)
-                return 0;
-            if (t == ChannelNode::Type::VoiceChannel)
-                return 1;
-            return 2; // Category
-        };
-
-        int leftRank = rank(leftType);
-        int rightRank = rank(rightType);
+        int leftRank = ChannelNode::sortRank(leftType);
+        int rightRank = ChannelNode::sortRank(rightType);
         if (leftRank != rightRank)
             return leftRank < rightRank;
 

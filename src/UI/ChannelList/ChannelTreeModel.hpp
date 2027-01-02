@@ -101,6 +101,8 @@ public:
     QList<Snowflake> getMarkableChannelIds(const QModelIndex &index);
     ChannelNode *findChannelTreeNode(Snowflake channelId);
     ChannelNode *findChannelTreeNode(Snowflake channelId, Snowflake accountId);
+    // of every channel that gets another one by the move, none if it stays where it is
+    [[nodiscard]] QList<Discord::ChannelPosition> positionsAfterMove(Snowflake accountId, const ChannelMove &move);
     QModelIndex indexForNode(ChannelNode *node) const;
 
     QModelIndex serverIndex(Snowflake accountId, Snowflake guildId);
