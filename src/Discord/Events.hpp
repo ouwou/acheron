@@ -645,6 +645,26 @@ struct MessageReactionRemoveAll : Core::JsonUtils::JsonObject
     }
 };
 
+// to pressing or picking something on a bot's message
+struct InteractionAnswer : Core::JsonUtils::JsonObject
+{
+    enum class Kind {
+        Success,
+        Failure,
+        Form,
+    };
+
+    Kind kind = Kind::Success;
+    QString nonce;
+
+    static InteractionAnswer fromJson(const QJsonObject &obj)
+    {
+        InteractionAnswer answer;
+        answer.nonce = obj.value("nonce").toVariant().toString();
+        return answer;
+    }
+};
+
 struct MessageReactionRemoveEmoji : Core::JsonUtils::JsonObject
 {
     Field<Core::Snowflake> channelId;

@@ -17,6 +17,7 @@
 #include "UI/Chat/GifPlayback.hpp"
 #include "UI/Chat/InlineVideoController.hpp"
 #include "UI/Chat/MediaTarget.hpp"
+#include "UI/Dialogs/ComponentOptionsPopup.hpp"
 #include "UI/Dialogs/ConfirmPopup.hpp"
 #include "UI/Emoji/EmojiGlyphs.hpp"
 #include "UI/Emoji/EmojiPainting.hpp"
@@ -488,6 +489,11 @@ void ChatView::mouseReleaseEvent(QMouseEvent *event)
     };
 
     switch (region->kind) {
+    case Kind::Component:
+        if (!hasTextSelection())
+            useComponent(resolved.ctx.messageId, resolved.ctx.components[region->index].component, region->rect);
+        break;
+
     case Kind::Reaction: {
         if (hasTextSelection())
             break;
@@ -1180,6 +1186,38 @@ QIcon ChatView::reactionMenuIcon(const Core::PickerEmoji &emoji) const
     const bool downloaded = imageManager->isCached(url, size);
     const QPixmap pixmap = imageManager->get(url, size, chatModel->getAccountId());
     return downloaded ? QIcon(pixmap) : QIcon();
+}
+
+void ChatView::useComponent(Core::Snowflake messageId, const Discord::MessageComponent &component, const QRect &rect)
+{
+    if (!component.isMenu()) {
+        if (component.style != Discord::MessageComponent::Style::Link)
+            emit componentUsed(messageId, component, {});
+        else if (const QString scheme = QUrl(component.url).scheme(); scheme == "https" || scheme == "http" || scheme == "discord")
+            openLink(component.url);
+        return;
+    }
+
+    if (component.maxValues > 1) {
+        auto *popup = new ComponentOptionsPopup(component, this);
+        popup->setAttribute(Qt::WA_DeleteOnClose);
+        connect(popup, &QDialog::accepted, this, [this, popup, messageId, component]() { emit componentUsed(messageId, component, popup->values()); });
+        popup->open();
+        return;
+    }
+
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setToolTipsVisible(true);
+    menu->setMinimumWidth(rect.width());
+    for (const Discord::SelectOption &option : component.options) {
+        QAction *action = menu->addAction(QString(option.label).replace("&", "&&"));
+        action->setToolTip(option.description.toHtmlEscaped());
+        action->setCheckable(option.chosen);
+        action->setChecked(option.chosen);
+        connect(action, &QAction::triggered, this, [this, messageId, component, value = option.value]() { emit componentUsed(messageId, component, { value }); });
+    }
+    menu->popup(viewport()->mapToGlobal(rect.bottomLeft()));
 }
 
 void ChatView::addReactionMenu(QMenu &menu, Core::Snowflake messageId)

@@ -192,6 +192,7 @@ Client::Client(const QString &token, const QString &gatewayUrl, const QString &b
     connect(gateway, &Gateway::gatewayMessageReactionRemove, this, &Client::messageReactionRemove);
     connect(gateway, &Gateway::gatewayMessageReactionRemoveAll, this, &Client::messageReactionRemoveAll);
     connect(gateway, &Gateway::gatewayMessageReactionRemoveEmoji, this, &Client::messageReactionRemoveEmoji);
+    connect(gateway, &Gateway::gatewayInteractionAnswer, this, &Client::interactionAnswered);
     connect(gateway, &Gateway::gatewayUserGuildSettingsUpdate, this, &Client::userGuildSettingsUpdated);
     connect(gateway, &Gateway::gatewayNotificationSettingsUpdate, this, &Client::notificationSettingsUpdated);
     connect(gateway, &Gateway::gatewayGuildMemberListUpdate, this, &Client::guildMemberListUpdate);
@@ -1313,6 +1314,32 @@ void Client::removeReaction(Snowflake channelId, Snowflake messageId, const QStr
         if (callback)
             callback(reactionResult(response));
     });
+}
+
+void Client::sendComponentInteraction(const Message &message, Snowflake guildId, const MessageComponent &component, const QStringList &values, const QString &nonce, ActionCallback callback)
+{
+    constexpr int MessageComponentInteraction = 3;
+    const int type = static_cast<int>(component.type);
+
+    QJsonObject data{ { "component_type", type }, { "custom_id", component.customId } };
+    if (component.isMenu()) {
+        data["type"] = type;
+        data["values"] = QJsonArray::fromStringList(values);
+    }
+
+    const Snowflake applicationId = message.applicationId.hasValue() ? message.applicationId.get() : message.author->id.get();
+    const QJsonObject payload{
+        { "type", MessageComponentInteraction },
+        { "nonce", nonce },
+        { "guild_id", guildId.isValid() ? QJsonValue(QString::number(guildId)) : QJsonValue() },
+        { "channel_id", QString::number(message.channelId.get()) },
+        { "message_flags", static_cast<qint64>(message.flags.get()) },
+        { "message_id", QString::number(message.id.get()) },
+        { "application_id", QString::number(applicationId) },
+        { "session_id", gateway->currentSessionId() },
+        { "data", data },
+    };
+    httpClient->post("/interactions", payload, actionHandler("Using a bot's button or menu", std::move(callback)));
 }
 
 void Client::fetchReactors(Snowflake channelId, Snowflake messageId, const QString &reactionKey, bool isBurst, int limit, std::optional<Snowflake> after, ResultCallback<QList<User>> callback)

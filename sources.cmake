@@ -9,6 +9,7 @@ set(PROJECT_SOURCES
     src/Core/Session.cpp
     src/Core/Logging.cpp
     src/Core/MessageManager.cpp
+    src/Core/Interactions.cpp
     src/Core/MentionSearch.cpp
     src/Core/MessageReactors.cpp
     src/Core/ChannelPins.cpp
@@ -134,6 +135,7 @@ set(PROJECT_SOURCES
     src/UI/Dialogs/BasePopup.cpp
     src/UI/Dialogs/ChannelTopicPopup.cpp
     src/UI/Dialogs/ConfirmPopup.cpp
+    src/UI/Dialogs/ComponentOptionsPopup.cpp
     src/UI/Dialogs/CustomStatusPopup.cpp
     src/UI/Dialogs/ReactionsPopup.cpp
     src/UI/Dialogs/UserProfilePopup.cpp

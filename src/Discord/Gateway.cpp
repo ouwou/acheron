@@ -299,6 +299,15 @@ void Gateway::handleDispatch(const Inbound &data)
     case GatewayEvent::MESSAGE_REACTION_REMOVE_EMOJI:
         handleMessageReactionRemoveEmoji(data);
         break;
+    case GatewayEvent::INTERACTION_SUCCESS:
+        handleInteractionAnswer(data, InteractionAnswer::Kind::Success);
+        break;
+    case GatewayEvent::INTERACTION_FAILURE:
+        handleInteractionAnswer(data, InteractionAnswer::Kind::Failure);
+        break;
+    case GatewayEvent::INTERACTION_MODAL_CREATE:
+        handleInteractionAnswer(data, InteractionAnswer::Kind::Form);
+        break;
     case GatewayEvent::USER_GUILD_SETTINGS_UPDATE:
         handleUserGuildSettingsUpdate(data);
         break;
@@ -665,6 +674,20 @@ void Gateway::handleMessageReactionRemoveEmoji(const Inbound &data)
     MessageReactionRemoveEmoji event = data.getData<MessageReactionRemoveEmoji>();
 
     emit gatewayMessageReactionRemoveEmoji(event);
+}
+
+QString Gateway::currentSessionId()
+{
+    std::lock_guard lock(sessionMutex);
+    return sessionId;
+}
+
+void Gateway::handleInteractionAnswer(const Inbound &data, InteractionAnswer::Kind kind)
+{
+    InteractionAnswer answer = data.getData<InteractionAnswer>();
+    answer.kind = kind;
+
+    emit gatewayInteractionAnswer(answer);
 }
 
 void Gateway::handleUserGuildSettingsUpdate(const Inbound &data)

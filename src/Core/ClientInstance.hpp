@@ -10,6 +10,7 @@
 
 class QSqlDatabase;
 
+#include "Interactions.hpp"
 #include "AccountInfo.hpp"
 #include "Discord/Client.hpp"
 #include "Emoji/EmojiManager.hpp"
@@ -68,6 +69,7 @@ public:
     [[nodiscard]] OwnStatus *ownStatus() const;
     [[nodiscard]] EmojiManager *emojis() const;
     [[nodiscard]] FavoriteGifs *favoriteGifs() const;
+    [[nodiscard]] Interactions *interactions() const;
     [[nodiscard]] CallStore *calls() const;
     [[nodiscard]] StreamManager *streams() const;
     [[nodiscard]] StreamPreviews *streamPreviews() const;
@@ -232,6 +234,7 @@ private:
     EmojiManager *emojiManager;
     OwnStatus *ownStatusManager;
     FavoriteGifs *favoriteGifManager;
+    Interactions *interactionManager;
     CallStore *callStore;
     StreamManager *streamManager;
     StreamPreviews *streamPreviewCache;
